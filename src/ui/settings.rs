@@ -38,11 +38,13 @@ pub fn Settings() -> View {
                         b { class: "mono", {super::deg(alert.get())} }
                     }
                 }
+                Switch { "data-t": "notify", label: "Desktop notifications (alerts, GPU errors)", checked: part(|p| &p.notify).get(),
+                    onchange: move |on| _ = act!(set_notify(on)) }
                 Switch { "data-t": "fahrenheit", label: "Fahrenheit", checked: f.get(), onchange: move |on| _ = act!(set_fahrenheit(on)) }
                 Switch { "data-t": "light", label: "Light theme", checked: light.get(), onchange: move |on| _ = act!(set_light(on)) }
                 div { class: "keys-help",
                     h4 { "Keys" }
-                    p { kbd { "1" } "–" kbd { "7" } " pages · " kbd { "[" } " " kbd { "]" } " previous / next GPU · " kbd { "Space" } " pause · " kbd { "," } " settings" }
+                    p { kbd { "1" } "–" kbd { "8" } " pages · " kbd { "[" } " " kbd { "]" } " previous / next GPU · " kbd { "Space" } " pause · " kbd { "," } " settings" }
                 }
             }
         }

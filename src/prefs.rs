@@ -11,6 +11,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("thermals", "Thermals"),
     ("hardware", "Hardware"),
     ("tuning", "Tuning"),
+    ("events", "Events"),
 ];
 pub const INTERVALS: &[u32] = &[250, 500, 1000, 2000, 5000];
 pub const WINDOWS: &[u32] = &[60, 300, 900, 1800, 3600];
@@ -38,6 +39,8 @@ pub struct Prefs {
     pub light: bool,
     /// °C at which the app warns.
     pub alert_temp: u32,
+    /// Desktop notifications for alerts and GPU errors.
+    pub notify: bool,
     pub gpu: u32,
     pub page: String,
     pub changes: Vec<Change>,
@@ -51,6 +54,7 @@ impl Default for Prefs {
             fahrenheit: false,
             light: false,
             alert_temp: 85,
+            notify: true,
             gpu: 0,
             page: "overview".into(),
             changes: vec![],
@@ -78,6 +82,10 @@ impl Prefs {
 
     pub fn set_light(&mut self, on: bool) {
         self.light = on;
+    }
+
+    pub fn set_notify(&mut self, on: bool) {
+        self.notify = on;
     }
 
     pub fn set_alert(&mut self, c: u32) -> aio::Result {

@@ -15,10 +15,14 @@ window is the shared Electron runtime.
 | Thermals | temperature against slowdown / shutdown / your alert, each fan's % and RPM |
 | Hardware | every static fact (IDs, firmware, limits, PCI, supported clocks); copy as text |
 | Tuning | power limit, persistence, GPU / memory clock locks, compute mode, fans, clock offsets; change log |
+| Events | the driver's Xid errors: from the kernel log (all boots) and live through NVML, each explained |
 
-Keys: `1`–`7` pages · `[` `]` GPU · `Space` pause · `,` settings.
+Keys: `1`–`8` pages · `[` `]` GPU · `Space` pause · `,` settings.
 
 ## Notes
+
+- Closing the window hides it to the tray (its tooltip shows each GPU's load, temperature and power).
+  Desktop notifications: a GPU over your alert temperature, a hardware slowdown, a new Xid error.
 
 - VRAM *contents* are private to each process; the map shows who owns what, the deepest view the driver gives.
 - Every change runs the app's own binary as root through `pkexec` (the desktop asks for the

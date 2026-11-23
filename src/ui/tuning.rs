@@ -203,7 +203,7 @@ fn Changes() -> View {
                 ul { class: "log",
                     for (i, c) in changes.get().into_iter().enumerate() {
                         li { key: "{c.at}-{i}", class: if c.ok { "ok" } else { "bad" },
-                            span { class: "mono muted", {when(c.at)} }
+                            span { class: "mono muted", {super::events::when(c.at)} }
                             span { class: "chip small", "GPU {c.gpu}" }
                             b { "{c.what}" }
                             span { class: "said", title: "{c.said}", "{c.said}" }
@@ -213,11 +213,4 @@ fn Changes() -> View {
             }
         }
     }
-}
-
-/// "2026-11-23 14:05:09" in local time.
-fn when(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string())
-        .unwrap_or_default()
 }

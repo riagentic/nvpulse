@@ -17,6 +17,7 @@ publish.workspace = true
 [dependencies]
 aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.4.1", features = ["kit"] }
 nvml-wrapper = "0.13"
+aio-shell = { package = "aio-rs-shell", git = "https://github.com/riagentic/aio-rs", tag = "v0.4.1", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 nvml-wrapper-sys = "0.10"
 

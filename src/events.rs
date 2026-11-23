@@ -1,0 +1,193 @@
+//! GPU trouble: the driver's error reports (Xid) from the kernel log and
+//! from NVML as they happen, and the alerts worth a desktop notification.
+use crate::model::{Info, Sample, Sev, throttle_worst};
+use std::collections::BTreeSet;
+
+/// One error the driver reported.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuEvent {
+    /// ms since the epoch.
+    pub at: i64,
+    /// The GPU: its PCI bus ("0000:01:00") or UUID.
+    pub gpu: String,
+    /// "Xid 79", "ECC double-bit"…
+    pub kind: String,
+    pub code: Option<u64>,
+    /// The driver's own words, when it gave some.
+    pub said: String,
+    /// "kernel log" or "live".
+    pub source: &'static str,
+}
+
+/// What an Xid means and how bad it is, from NVIDIA's Xid catalogue (the
+/// common ones; others are named by number).
+pub fn xid(code: u64) -> (&'static str, Sev) {
+    match code {
+        8 => ("GPU stopped responding to a channel (timeout)", Sev::Warn),
+        13 => ("Graphics engine exception: usually an application bug", Sev::Warn),
+        31 => ("GPU memory page fault: usually an application bug", Sev::Warn),
+        32 => ("Invalid or corrupted push buffer stream", Sev::Warn),
+        38 => ("Driver firmware error", Sev::Bad),
+        43 => ("GPU stopped processing: an application was reset", Sev::Info),
+        45 => ("Preemptive cleanup after an application ended or was killed", Sev::Info),
+        48 => ("Double-bit ECC error: memory corruption", Sev::Bad),
+        56 => ("Display engine error", Sev::Warn),
+        57 => ("Error programming video memory interface", Sev::Bad),
+        61 | 62 => ("Internal micro-controller error", Sev::Bad),
+        63 => ("ECC page retirement or row remap recorded", Sev::Warn),
+        64 => ("ECC page retirement or row remap failed", Sev::Bad),
+        68 => ("Video processor exception", Sev::Warn),
+        69 => ("Graphics engine class error", Sev::Warn),
+        74 => ("NVLink error", Sev::Bad),
+        79 => ("GPU has fallen off the bus: power, PCIe slot or hardware fault", Sev::Bad),
+        92 => ("High single-bit ECC error rate", Sev::Warn),
+        94 => ("Contained ECC error: the affected application must restart", Sev::Warn),
+        95 => ("Uncontained ECC error: the GPU needs a reset", Sev::Bad),
+        109 => ("Context switch timeout", Sev::Warn),
+        119 | 120 => ("GSP firmware timeout or error", Sev::Bad),
+        _ => ("See NVIDIA's Xid catalogue", Sev::Warn),
+    }
+}
+
+/// Two PCI addresses name the same GPU: compared by bus and device
+/// ("00000000:01:00.0" from NVML, "0000:01:00" from the kernel).
+pub fn same_bus(a: &str, b: &str) -> bool {
+    let key = |s: &str| {
+        let s = s.split('.').next().unwrap_or(s).to_ascii_lowercase();
+        let parts: Vec<&str> = s.rsplitn(3, ':').collect();
+        (parts.len() >= 2).then(|| format!("{}:{}", parts[1], parts[0]))
+    };
+    key(a).is_some() && key(a) == key(b)
+}
+
+/// The journal's command for the driver's Xid lines (newest 500, all boots).
+pub const JOURNAL: &[&str] = &["journalctl", "-k", "-g", "NVRM: Xid", "-o", "short-unix", "--no-pager", "-n", "500"];
+
+/// One `journalctl -o short-unix` line of an Xid:
+/// `1700000000.123456 host kernel: NVRM: Xid (PCI:0000:01:00): 79, pid=…, GPU has fallen off the bus.`
+pub fn kernel_line(line: &str) -> Option<GpuEvent> {
+    let (secs, rest) = line.split_once(' ')?;
+    let at = (secs.parse::<f64>().ok()? * 1000.0) as i64;
+    let rest = &rest[rest.find("NVRM: Xid")? + "NVRM: Xid".len()..];
+    let gpu = rest.split_once("(PCI:").and_then(|(_, r)| r.split_once(')')).map_or("", |(p, _)| p).to_string();
+    let after = rest.split_once("):").map_or(rest, |(_, r)| r).trim();
+    let (num, said) = after.split_once(',').unwrap_or((after, ""));
+    let code: u64 = num.trim().parse().ok()?;
+    Some(GpuEvent { at, gpu, kind: format!("Xid {code}"), code: Some(code), said: said.trim().to_string(), source: "kernel log" })
+}
+
+/// The Xid lines in `journal`, newest first.
+pub fn kernel_events(journal: &str) -> Vec<GpuEvent> {
+    let mut v: Vec<GpuEvent> = journal.lines().filter_map(kernel_line).collect();
+    v.sort_by_key(|e| std::cmp::Reverse(e.at));
+    v
+}
+
+/// The Xid errors in the kernel log, all boots; empty if it can't be read.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_kernel_log() -> Result<Vec<GpuEvent>, String> {
+    if aio::paths::in_sandbox() {
+        return Ok(vec![]); // a test reads no host log
+    }
+    let out = std::process::Command::new(JOURNAL[0]).args(&JOURNAL[1..]).output().map_err(|e| format!("journalctl: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // journalctl exits 1 when nothing matched; that is not an error.
+    match (out.status.code(), text.contains("NVRM")) {
+        (Some(0 | 1), _) | (_, true) => Ok(kernel_events(&text)),
+        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+    }
+}
+
+/// A notification to show: `tag` replaces an older one with the same tag.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Alert {
+    pub tag: String,
+    pub title: String,
+    pub body: String,
+}
+
+/// Degrees under the alert at which a hot alert clears, so a temperature
+/// wavering around the line alerts once.
+pub const HYSTERESIS: u32 = 3;
+
+/// The alerts raised now: those true in `now` that weren't in `active`.
+/// Returns what is active after `now`, and the new alerts.
+pub fn alerts(active: &BTreeSet<String>, now: &[Sample], infos: &[Info], alert_c: u32) -> (BTreeSet<String>, Vec<Alert>) {
+    let mut on = BTreeSet::new();
+    let mut new = vec![];
+    for (i, s) in now.iter().enumerate() {
+        let name = infos.get(i).map_or_else(|| format!("GPU {i}"), |g| format!("GPU {i} · {}", g.name));
+        let hot = format!("hot:{i}");
+        let still = active.contains(&hot) && s.temp.is_some_and(|t| t + HYSTERESIS > alert_c);
+        if s.temp.is_some_and(|t| t >= alert_c) || still {
+            if !active.contains(&hot) {
+                let t = s.temp.unwrap_or(0);
+                new.push(Alert { tag: hot.clone(), title: format!("{name} is hot: {t}°C"), body: format!("At or above your alert of {alert_c}°C.") });
+            }
+            on.insert(hot);
+        }
+        let slow = format!("slow:{i}");
+        if s.throttle.and_then(throttle_worst) == Some(Sev::Bad) {
+            if !active.contains(&slow) {
+                new.push(Alert {
+                    tag: slow.clone(),
+                    title: format!("{name} is slowing itself down"),
+                    body: "Hardware slowdown: too hot or a power brake. Check cooling and power.".into(),
+                });
+            }
+            on.insert(slow);
+        }
+    }
+    (on, new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kernel_xid_lines_parse() {
+        let log = "1700000000.250000 ws kernel: NVRM: Xid (PCI:0000:01:00): 79, pid=1234, name=python3, GPU has fallen off the bus.\n\
+                   1700000100.000000 ws kernel: NVRM: Xid (PCI:0000:02:00): 13, Graphics Exception: ESR 0x404600\n\
+                   1700000200.000000 ws kernel: something else entirely\n";
+        let v = kernel_events(log);
+        assert_eq!(v.len(), 2, "only Xid lines");
+        assert_eq!((v[0].code, v[0].gpu.as_str(), v[0].at), (Some(13), "0000:02:00", 1_700_000_100_000), "newest first");
+        assert_eq!(v[1].said, "pid=1234, name=python3, GPU has fallen off the bus.");
+        assert_eq!(v[1].kind, "Xid 79");
+        assert_eq!(kernel_line("garbage"), None);
+    }
+
+    #[test]
+    fn pci_addresses_match_across_tools() {
+        assert!(same_bus("00000000:01:00.0", "0000:01:00"));
+        assert!(!same_bus("00000000:01:00.0", "0000:02:00"));
+        assert!(same_bus("00000000:0A:00.0", "0000:0a:00"));
+        assert!(!same_bus("", ""));
+    }
+
+    #[test]
+    fn xid_codes_have_meanings() {
+        assert_eq!(xid(79).1, Sev::Bad);
+        assert!(xid(13).0.contains("application"));
+        assert_eq!(xid(9999).0, "See NVIDIA's Xid catalogue");
+    }
+
+    #[test]
+    fn alerts_fire_once_and_clear_below_the_hysteresis() {
+        let s = |t: u32, thr: u64| Sample { temp: Some(t), throttle: Some(thr), ..Default::default() };
+        let (on, new) = alerts(&BTreeSet::new(), &[s(86, 0)], &[], 85);
+        assert_eq!(new.len(), 1);
+        assert!(new[0].title.contains("86°C"));
+        let (on, new) = alerts(&on, &[s(88, 0)], &[], 85);
+        assert!(new.is_empty(), "still hot: no second alert");
+        let (on, new) = alerts(&on, &[s(84, 0)], &[], 85);
+        assert!(new.is_empty() && on.contains("hot:0"), "within the hysteresis: still on");
+        let (on, _) = alerts(&on, &[s(80, 0)], &[], 85);
+        assert!(on.is_empty(), "cooled: cleared");
+        let (_, new) = alerts(&on, &[s(86, 0)], &[], 85);
+        assert_eq!(new.len(), 1, "hot again: a new alert");
+        let (on, new) = alerts(&BTreeSet::new(), &[s(50, 0x40)], &[], 85);
+        assert_eq!((on.len(), new[0].tag.as_str()), (1, "slow:0"), "hardware thermal slowdown");
+    }
+}

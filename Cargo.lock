@@ -415,6 +415,7 @@ name = "gpu-pulse"
 version = "0.1.0"
 dependencies = [
  "aio-rs",
+ "aio-rs-shell",
  "chrono",
  "nvml-wrapper",
  "nvml-wrapper-sys",

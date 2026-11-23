@@ -1,4 +1,5 @@
 //! The window: GPUs on the left, the chosen GPU's page on the right.
+mod events;
 mod hardware;
 mod memory;
 mod overview;
@@ -76,6 +77,7 @@ fn Keys() -> View {
     use_global_key("5", go(4));
     use_global_key("6", go(5));
     use_global_key("7", go(6));
+    use_global_key("8", go(7));
     let step = |d: i64| {
         let n = INFOS.with(Vec::len) as i64;
         if n > 0 {
@@ -193,6 +195,7 @@ fn Page(g: u32, page: String) -> View {
                 "thermals" => rsx! { thermals::Thermals { g } },
                 "hardware" => rsx! { hardware::Hardware { g } },
                 "tuning" => rsx! { tuning::Tuning { g } },
+                "events" => rsx! { events::Events { g } },
                 _ => rsx! { overview::Overview { g } },
             }}
         }

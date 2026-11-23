@@ -1,8 +1,10 @@
 //! The live readings: sampled off the UI thread on the person's period,
 //! kept in the views' globals (a reading a second is no state worth saving).
+use crate::events::{self, GpuEvent};
 use crate::model::{History, Info, Sample, System};
 use crate::probe::{self, Probe};
 use aio::ui::prelude::*;
+use std::collections::BTreeSet;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -13,6 +15,22 @@ pub static NOW: Global<Vec<Sample>> = Global::new(Vec::new);
 pub static HIST: Global<Vec<History>> = Global::new(Vec::new);
 /// Paused: the readings stop moving (the sampling too).
 pub static PAUSED: Global<bool> = Global::new(|| false);
+/// Errors the driver reported while the app ran, newest first.
+pub static LIVE_EVENTS: Global<Vec<GpuEvent>> = Global::new(Vec::new);
+/// The alerts on now (`events::alerts`' state).
+static ACTIVE: Global<BTreeSet<String>> = Global::new(BTreeSet::new);
+
+/// Events the watcher thread heard, waiting for the next tick.
+static HEARD: Mutex<Vec<GpuEvent>> = Mutex::new(Vec::new());
+/// The tray's text last set.
+static TOOLTIP: Mutex<String> = Mutex::new(String::new());
+/// The watcher thread listens (it registered with at least one GPU).
+pub static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The tray's "Pause or resume" item.
+pub fn toggle_pause() {
+    PAUSED.update(|p| *p = !*p);
+}
 
 /// One probe for the process: the driver's handle is opened once.
 static PROBE: LazyLock<Mutex<Box<dyn Probe>>> = LazyLock::new(|| Mutex::new(probe::open()));
@@ -26,7 +44,90 @@ fn take(got: Vec<Sample>, keep: usize) {
         h.resize_with(got.len(), History::default);
         h.iter_mut().zip(&got).for_each(|(h, s)| h.push(s, keep));
     });
+    let prefs = crate::prefs::prefs();
+    let (on, mut new) = INFOS.with(|i| events::alerts(&ACTIVE.get_untracked(), &got, i, prefs.alert_temp));
+    ACTIVE.set(on);
+    let heard: Vec<GpuEvent> = std::mem::take(&mut *HEARD.lock().unwrap_or_else(|e| e.into_inner()));
+    for e in &heard {
+        let (what, _) = events::xid(e.code.unwrap_or(0));
+        new.push(events::Alert { tag: format!("ev:{}:{}", e.gpu, e.kind), title: format!("GPU error: {}", e.kind), body: what.into() });
+    }
+    if !heard.is_empty() {
+        LIVE_EVENTS.update(|v| heard.into_iter().for_each(|e| v.insert(0, e)));
+    }
+    if prefs.notify {
+        new.into_iter().for_each(notify);
+    }
+    tray_text(&got);
     NOW.set(got);
+}
+
+/// Show `a` on the desktop (nothing when there is no window: tests, a server).
+fn notify(a: events::Alert) {
+    if !aio::paths::in_sandbox() {
+        let n = aio_shell::desktop::Notice { title: a.title, body: a.body, tag: Some(a.tag), ..Default::default() };
+        aio::rt().spawn(async move { _ = aio_shell::desktop::notify(&n).await });
+    }
+}
+
+/// The tray's tooltip: each GPU's load, temperature and power.
+fn tray_text(now: &[Sample]) {
+    let o = |v: Option<u32>, f: &dyn Fn(u32) -> String| v.map_or("—".into(), f);
+    let text = now
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            format!("GPU {i}: {} · {} · {}", o(s.util_gpu, &|u| format!("{u}%")), o(s.temp, &|t| format!("{t}°C")), o(s.power, &crate::model::watts))
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut last = TOOLTIP.lock().unwrap_or_else(|e| e.into_inner());
+    if *last != text && !aio::paths::in_sandbox() {
+        aio_shell::desktop::tooltip(&format!("GPU Pulse\n{text}"));
+        *last = text;
+    }
+}
+
+/// Listen for the driver's error events on every GPU, on a thread of its
+/// own (NVML's wait blocks); what it hears waits in `HEARD`.
+fn watch_events() {
+    use nvml_wrapper::bitmasks::event::EventTypes;
+    use nvml_wrapper::enums::event::XidError;
+    let watch = || -> Option<()> {
+        let nvml = nvml_wrapper::Nvml::init().ok()?;
+        let mut set = nvml.create_event_set().ok()?;
+        let wanted = EventTypes::CRITICAL_XID_ERROR | EventTypes::SINGLE_BIT_ECC_ERROR | EventTypes::DOUBLE_BIT_ECC_ERROR;
+        for i in 0..nvml.device_count().ok()? {
+            let d = nvml.device_by_index(i).ok()?;
+            let types = d.supported_event_types().map_or(EventTypes::empty(), |t| t & wanted);
+            if !types.is_empty() {
+                set = d.register_events(types, set).ok()?;
+                WATCHING.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        loop {
+            match set.wait(5_000) {
+                Ok(e) => {
+                    let (kind, code) = match (e.event_type, e.event_data) {
+                        (t, Some(XidError::Value(x))) if t.contains(EventTypes::CRITICAL_XID_ERROR) => (format!("Xid {x}"), Some(x)),
+                        (t, _) if t.contains(EventTypes::DOUBLE_BIT_ECC_ERROR) => ("ECC double-bit".into(), Some(48)),
+                        (t, _) if t.contains(EventTypes::SINGLE_BIT_ECC_ERROR) => ("ECC single-bit".into(), Some(92)),
+                        _ => ("Xid (unknown)".into(), None),
+                    };
+                    let gpu = e.device.pci_info().map(|p| p.bus_id).unwrap_or_default();
+                    let ev = GpuEvent { at: now_ms(), gpu, kind, code, said: String::new(), source: "live" };
+                    HEARD.lock().unwrap_or_else(|e| e.into_inner()).push(ev);
+                }
+                Err(nvml_wrapper::error::NvmlError::Timeout) => {}
+                Err(_) => std::thread::sleep(Duration::from_secs(5)),
+            }
+        }
+    };
+    // One watcher for the process, however many windows mount.
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    if !aio::paths::in_sandbox() {
+        STARTED.call_once(|| _ = std::thread::Builder::new().name("gpu-events".into()).spawn(move || _ = watch()));
+    }
 }
 
 /// In the root, once: reads the GPUs now, then every `interval_ms`.
@@ -36,6 +137,7 @@ pub fn use_sampler() {
         SYSTEM.set(p.system());
         INFOS.set(p.infos());
         take(p.sample(now_ms()), crate::prefs::prefs().keep());
+        watch_events();
     });
     task(|| async {
         loop {

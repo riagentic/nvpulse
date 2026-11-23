@@ -1,6 +1,7 @@
 //! The pieces every page is built from: a gauge, a meter, a live chart,
 //! a key–value list. Drawn in SVG and CSS, coloured by `--c-*` tokens.
-use crate::live::hist;
+use crate::live::{ARCHIVE, hist};
+use crate::model::History;
 use crate::model::{M, nice_max, path, stats};
 use aio::ui::prelude::*;
 
@@ -114,6 +115,11 @@ pub const fn line(m: M, label: &'static str, color: &'static str) -> Line {
     Line { m, label, color, gpu: None }
 }
 
+/// A value from the live history of GPU `g`, or from the saved one shown.
+fn src<T>(archive: bool, g: u32, f: impl FnOnce(&History) -> T) -> Option<T> {
+    if archive { Some(ARCHIVE.with(f)) } else { hist(g, f) }
+}
+
 const W: f32 = 1000.0;
 const H: f32 = 200.0;
 
@@ -137,6 +143,8 @@ pub fn Chart(
     #[props(default)] marks: Prop<Vec<(f32, String)>>,
     #[props(default)] digits: usize,
     #[props(default = 170)] height: u32,
+    /// Draw the saved history (`live::ARCHIVE`) instead of the live one.
+    #[props(default)] archive: bool,
 ) -> View {
     let hover = signal(|| None::<f64>);
     let width = signal(|| 1.0f64);
@@ -144,15 +152,15 @@ pub fn Chart(
     let ls = lines.clone();
     let scale = memo(move || {
         top.unwrap_or_else(|| {
-            let peak = ls.iter().filter_map(|l| hist(l.gpu.unwrap_or(g), |h| stats(h.col(l.m)).map(|s| s.2)).flatten()).fold(0.0, f32::max);
+            let peak = ls.iter().filter_map(|l| src(archive, l.gpu.unwrap_or(g), |h| stats(h.col(l.m)).map(|s| s.2)).flatten()).fold(0.0, f32::max);
             let mark = marks.with(|m| m.iter().map(|m| m.0).fold(0.0, f32::max));
             nice_max(peak.max(mark))
         })
     });
-    let n = memo(move || hist(g, |h| h.len()).unwrap_or(0));
+    let n = memo(move || src(archive, g, |h| h.len()).unwrap_or(0));
     let at = memo(move || hover.get().map(|f| ((f * (n.get().max(1) - 1) as f64).round() as usize).min(n.get().saturating_sub(1))));
     let span_s = memo(move || {
-        hist(g, |h| match (h.t.first(), h.t.last()) {
+        src(archive, g, |h| match (h.t.first(), h.t.last()) {
             (Some(a), Some(b)) => (b - a) / 1000,
             _ => 0,
         })
@@ -169,8 +177,8 @@ pub fn Chart(
                         div { key: "{l.label}", class: "lg", style: "--c: var({l.color})",
                             i {}
                             span { "{l.label}" }
-                            b { {hist(l.gpu.unwrap_or(g), |h| last(h.col(l.m)).map(|v| fmt(v, digits, unit))).flatten().unwrap_or("—".into())} }
-                            small { {hist(l.gpu.unwrap_or(g), |h| stats(h.col(l.m)).map(|(lo, av, hi)| format!("{} · {} · {}", fmt(lo, digits, ""), fmt(av, digits, ""), fmt(hi, digits, "")))).flatten().unwrap_or_default()} }
+                            b { {src(archive, l.gpu.unwrap_or(g), |h| last(h.col(l.m)).map(|v| fmt(v, digits, unit))).flatten().unwrap_or("—".into())} }
+                            small { {src(archive, l.gpu.unwrap_or(g), |h| stats(h.col(l.m)).map(|(lo, av, hi)| format!("{} · {} · {}", fmt(lo, digits, ""), fmt(av, digits, ""), fmt(hi, digits, "")))).flatten().unwrap_or_default()} }
                         }
                     }
                 }
@@ -189,9 +197,9 @@ pub fn Chart(
                         for (i, l) in lines.clone().into_iter().enumerate() {
                             g { key: "{l.label}", style: "--c: var({l.color})",
                                 if i == 0 {
-                                    path { class: "area", d: {hist(l.gpu.unwrap_or(g), |h| path(h.col(l.m), scale.get(), W, H, true)).unwrap_or_default()} }
+                                    path { class: "area", d: {src(archive, l.gpu.unwrap_or(g), |h| path(h.col(l.m), scale.get(), W, H, true)).unwrap_or_default()} }
                                 }
-                                path { class: "stroke", d: {hist(l.gpu.unwrap_or(g), |h| path(h.col(l.m), scale.get(), W, H, false)).unwrap_or_default()} }
+                                path { class: "stroke", d: {src(archive, l.gpu.unwrap_or(g), |h| path(h.col(l.m), scale.get(), W, H, false)).unwrap_or_default()} }
                             }
                         }
                         for (k, (v, label)) in marks.get().into_iter().enumerate() {
@@ -207,12 +215,12 @@ pub fn Chart(
                     if hover.get().is_some() {
                         div { class: "cross", style: "left: {hover.get().unwrap_or(0.0) * 100.0}%",
                             div { class: if hover.get().unwrap_or(0.0) > 0.6 { "tip left" } else { "tip" },
-                                small { {at.get().and_then(|i| hist(g, |h| h.t.last().zip(h.t.get(i)).map(|(b, a)| format!("{} s ago", (b - a) / 1000))).flatten()).unwrap_or_default()} }
+                                small { {at.get().and_then(|i| src(archive, g, |h| h.t.last().zip(h.t.get(i)).map(|(b, a)| format!("{} ago", crate::model::ago((b - a) / 1000)))).flatten()).unwrap_or_default()} }
                                 for l in tip.clone() {
                                     div { key: "{l.label}", style: "--c: var({l.color})",
                                         i {}
                                         span { "{l.label}" }
-                                        b { {at.get().and_then(|i| hist(l.gpu.unwrap_or(g), |h| h.col(l.m).get(i).copied()).flatten()).filter(|v| v.is_finite()).map(|v| fmt(v, digits, unit)).unwrap_or("—".into())} }
+                                        b { {at.get().and_then(|i| src(archive, l.gpu.unwrap_or(g), |h| h.col(l.m).get(i).copied()).flatten()).filter(|v| v.is_finite()).map(|v| fmt(v, digits, unit)).unwrap_or("—".into())} }
                                     }
                                 }
                             }

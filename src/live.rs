@@ -13,6 +13,8 @@ pub static INFOS: Global<Vec<Info>> = Global::new(Vec::new);
 /// The newest sample of each GPU.
 pub static NOW: Global<Vec<Sample>> = Global::new(Vec::new);
 pub static HIST: Global<Vec<History>> = Global::new(Vec::new);
+/// The saved history shown on the History page (one GPU, one range).
+pub static ARCHIVE: Global<History> = Global::new(History::default);
 /// Paused: the readings stop moving (the sampling too).
 pub static PAUSED: Global<bool> = Global::new(|| false);
 /// Errors the driver reported while the app ran, newest first.
@@ -22,6 +24,9 @@ static ACTIVE: Global<BTreeSet<String>> = Global::new(BTreeSet::new);
 
 /// Events the watcher thread heard, waiting for the next tick.
 static HEARD: Mutex<Vec<GpuEvent>> = Mutex::new(Vec::new());
+/// Per-minute averages on their way to the history file.
+static ROLLUP: Mutex<Option<crate::archive::Rollup>> = Mutex::new(None);
+
 /// The tray's text last set.
 static TOOLTIP: Mutex<String> = Mutex::new(String::new());
 /// The watcher thread listens (it registered with at least one GPU).
@@ -59,6 +64,11 @@ fn take(got: Vec<Sample>, keep: usize) {
         new.into_iter().for_each(notify);
     }
     tray_text(&got);
+    let gpus: Vec<String> = INFOS.with(|i| i.iter().map(|g| g.uuid.clone()).collect());
+    let done = ROLLUP.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).add(&gpus, &got);
+    if !done.is_empty() {
+        aio::rt().spawn(crate::archive::write(done));
+    }
     NOW.set(got);
 }
 

@@ -285,6 +285,12 @@ b, strong, .num, td, dd { font-variant-numeric: tabular-nums; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #0b1200; }
 .btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
+.presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 10px 0 14px; }
+.preset { display: grid; gap: 6px; padding: 12px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.preset small { color: var(--muted); font-size: 11px; }
+.save-profile { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.log.profiles li { grid-template-columns: 160px 1fr auto; }
+.log li .actions { margin: 0; justify-self: end; }
 .log { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 360px; overflow-y: auto; }
 .log li { display: grid; grid-template-columns: 150px auto auto 1fr; gap: 10px; align-items: center; padding: 7px 8px; border-radius: 8px; font-size: 12.5px; border-left: 3px solid var(--ok); background: var(--panel-2); }
 .log li.bad { border-left-color: var(--bad); }

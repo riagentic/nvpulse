@@ -14,12 +14,13 @@ window is the shared Electron runtime.
 | Performance | clocks vs max, P-state, every clock-limit reason, time held back per reason, GPM counters (SM activity / occupancy, tensor cores, memory bandwidth, FP32/16/64, integer), power, PCIe, video engines |
 | Thermals | temperature against slowdown / shutdown / your alert, each fan's % and RPM |
 | Hardware | every static fact (IDs, firmware, limits, PCI, supported clocks); copy as text |
-| Tuning | power limit, persistence, GPU / memory clock locks, compute mode, fans, clock offsets; change log |
+| Tuning | profiles (Stock, Quiet, Max, your own) applied in one go or at every boot; power limit, persistence, GPU / memory clock locks, compute mode, fans, clock offsets; change log |
 | Events | the driver's Xid errors: from the kernel log (all boots) and live through NVML, each explained |
+| History | per-minute averages kept 30 days (`history.db` in the app's data); CSV export of a range or the live window |
 
 All GPUs: every GPU side by side, totals and per-GPU charts.
 
-Keys: `1`–`8` pages · `0` all GPUs · `[` `]` GPU · `Space` pause · `,` settings.
+Keys: `1`–`9` pages · `0` all GPUs · `[` `]` GPU · `Space` pause · `,` settings.
 
 ## Notes
 
@@ -39,3 +40,16 @@ Keys: `1`–`8` pages · `0` all GPUs · `[` `]` GPU · `Space` pause · `,` set
     ax test gpu-pulse     # tests (simulated GPUs)
     ax lint            # checks + clippy
     ax build gpu-pulse    # installable app in dist/
+
+## At boot
+
+"At boot" saves a GPU's settings for every start. It writes, as root:
+
+- `/usr/local/libexec/gpu-pulse/gpu-pulse`: a copy of the program
+- `/etc/gpu-pulse/boot.conf`: one `<GPU UUID> <setting>…` line per GPU
+- `/etc/systemd/system/gpu-pulse-boot.service`: runs `gpu-pulse --boot`
+
+Crash guard: a marker in `/var/lib/gpu-pulse/` stays while settings are applied and for two
+minutes after. If a boot finds it, the last boot crashed: the settings are skipped until you
+save them again, and the Tuning page says so. "Stop applying at boot" removes all four.
+

@@ -11,6 +11,8 @@ use aio::ui::prelude::*;
 
 /// A change is running (the password dialog may be open).
 static BUSY: Global<bool> = Global::new(|| false);
+/// What is applied at boot (read again after each change).
+static BOOT: Global<crate::boot::Status> = Global::new(crate::boot::status);
 
 fn uuid(g: u32) -> String {
     info(g, |i| i.uuid.clone()).unwrap_or_default()
@@ -18,15 +20,34 @@ fn uuid(g: u32) -> String {
 
 /// Check `op`, run it off the UI thread, say how it went and log it.
 fn apply(g: u32, op: Op) {
+    apply_all(g, vec![op], None);
+}
+
+/// Check `ops`, apply them in one go (one password), say how it went and
+/// log it, as `name` when they are a profile.
+fn apply_all(g: u32, ops: Vec<Op>, name: Option<String>) {
     let Some(gpu) = INFOS.with(|v| v.get(g as usize).cloned()) else { return };
-    if let Err(e) = op.check(&gpu) {
+    if let Some(e) = ops.iter().find_map(|o| o.check(&gpu).err()) {
         toast(e, Tone::Error);
         return;
     }
+    let what = name.map_or_else(|| ops.iter().map(Op::label).collect::<Vec<_>>().join(", "), |n| format!("Profile {n}"));
+    run(g, what, move || tune::run(&gpu.uuid, &ops));
+}
+
+/// Save `ops` as GPU `g`'s boot settings (none: stop applying any).
+fn at_boot(g: u32, ops: Vec<Op>) {
+    let Some(gpu) = INFOS.with(|v| v.get(g as usize).cloned()) else { return };
+    let what = if ops.is_empty() { "Nothing at boot".to_string() } else { format!("At boot: {}", ops.iter().map(Op::label).collect::<Vec<_>>().join(", ")) };
+    run(g, what, move || tune::boot_set(&gpu.uuid, &ops));
+}
+
+/// Run `job` (it asks for the password) off the UI thread; toast and log `what`.
+fn run(g: u32, what: String, job: impl FnOnce() -> Result<String, String> + Send + 'static) {
     BUSY.set(true);
     spawn_forever(async move {
-        let what = op.label();
-        let done = aio::rt().spawn_blocking(move || tune::run(&gpu.uuid, &[op])).await.unwrap_or_else(|e| Err(e.to_string()));
+        let done = aio::rt().spawn_blocking(job).await.unwrap_or_else(|e| Err(e.to_string()));
+        BOOT.set(crate::boot::status());
         match &done {
             Ok(_) => _ = toast(format!("{what}: done"), Tone::Success),
             Err(e) => _ = toast(format!("{what}: {e}"), Tone::Error),
@@ -83,6 +104,7 @@ pub fn Tuning(g: u32) -> View {
         _ => Op::ResetMem,
     };
     rsx! {
+        Profiles { g }
         div { class: "alert t-info",
             b { "Careful: " }
             "these change how the GPU runs until the driver reloads or the machine reboots. "
@@ -209,6 +231,92 @@ fn Changes() -> View {
                             span { class: "said", title: "{c.said}", "{c.said}" }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+fn labels(ops: &[Op]) -> String {
+    ops.iter().map(Op::label).collect::<Vec<_>>().join(" · ")
+}
+
+/// Ready-made and saved sets of settings: apply in one go, or at every boot.
+#[component]
+fn Profiles(g: u32) -> View {
+    let gpu = INFOS.with(|v| v.get(g as usize).cloned()).unwrap_or_default();
+    let id = gpu.uuid.clone();
+    let name = signal(String::new);
+    let presets = tune::presets(&gpu);
+    let saved = part(|p| &p.profiles);
+    let mine = memo(move || {
+        saved.with(|v| {
+            v.iter()
+                .filter(|p| p.gpu == id)
+                .map(|p| (p.name.clone(), p.ops.iter().filter_map(|w| Op::parse(w).ok()).collect::<Vec<_>>()))
+                .collect::<Vec<_>>()
+        })
+    });
+    let id = gpu.uuid.clone();
+    let boot = memo(move || BOOT.with(|b| b.entries.iter().find(|(u, _)| *u == id).map(|(_, o)| o.clone())));
+    let id = gpu.uuid.clone();
+    let busy = move || BUSY.get();
+    rsx! {
+        section { class: "panel",
+            header { h3 { "Profiles" } }
+            if BOOT.with(|b| b.skipped) {
+                div { class: "alert t-bad", "data-t": "boot-skipped",
+                    b { "Boot settings are paused: " }
+                    "a boot did not stay up for two minutes after applying them, so the next boots skipped them. Save them again to resume." }
+            }
+            p { class: "muted", {match boot.get() {
+                Some(ops) => format!("Applied at every boot: {}", labels(&ops)),
+                None => "Nothing is applied at boot: the GPU starts with the driver's defaults.".into(),
+            }} }
+            div { class: "presets",
+                for (pname, what, ops) in presets {
+                    div { key: "{pname}", class: "preset",
+                        b { "{pname}" }
+                        span { class: "muted", "{what}" }
+                        small { class: "mono", {labels(&ops)} }
+                        div { class: "actions",
+                            button { class: "btn primary", "data-t": "preset-{pname}", disabled: busy(),
+                                onclick: { let ops = ops.clone(); move |_| apply_all(g, ops.clone(), Some(pname.to_string())) }, "Apply" }
+                            button { class: "btn", disabled: busy(), onclick: { let ops = ops.clone(); move |_| at_boot(g, ops.clone()) }, "At boot" }
+                        }
+                    }
+                }
+            }
+            if !mine.with(Vec::is_empty) {
+                ul { class: "log profiles", "data-t": "profiles",
+                    for (pname, ops) in mine.get() {
+                        li { key: "{pname}", class: "ok",
+                            b { "{pname}" }
+                            span { class: "said", title: "{labels(&ops)}", {labels(&ops)} }
+                            span { class: "actions",
+                                button { class: "link-btn", disabled: busy(), onclick: { let (n, o) = (pname.clone(), ops.clone()); move |_| apply_all(g, o.clone(), Some(n.clone())) }, "Apply" }
+                                button { class: "link-btn", disabled: busy(), onclick: { let o = ops.clone(); move |_| at_boot(g, o.clone()) }, "At boot" }
+                                button { class: "link-btn danger", onclick: { let (n, u) = (pname.clone(), id.clone()); move |_| _ = act!(delete_profile(n.clone(), u.clone())) }, "Delete" }
+                            }
+                        }
+                    }
+                }
+            }
+            div { class: "save-profile",
+                input { class: "search", "data-t": "profile-name", aria_label: "Profile name", placeholder: "Name, e.g. Night render",
+                    value: "{name}", oninput: move |e| name.set(e.value()) }
+                button { class: "btn", "data-t": "save-profile", disabled: name.with(|n| n.trim().is_empty()),
+                    title: "Power limit, persistence, compute mode, offsets and fans as they are now (clock locks can't be read back)",
+                    onclick: move |_| {
+                        let ops = at(g, |s| INFOS.with(|v| v.get(g as usize).map(|i| tune::current(s, i)))).flatten().unwrap_or_default();
+                        let words = ops.iter().map(Op::arg).collect::<Vec<_>>();
+                        if act!(save_profile(name.get(), uuid(g), words)).is_some() {
+                            name.set(String::new());
+                        }
+                    },
+                    "Save current settings" }
+                if boot.get().is_some() {
+                    button { class: "btn", "data-t": "boot-off", disabled: busy(), onclick: move |_| at_boot(g, vec![]), "Stop applying at boot" }
                 }
             }
         }

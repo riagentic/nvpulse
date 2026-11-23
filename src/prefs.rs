@@ -12,6 +12,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("hardware", "Hardware"),
     ("tuning", "Tuning"),
     ("events", "Events"),
+    ("history", "History"),
 ];
 /// The page with every GPU side by side.
 pub const FLEET: &str = "fleet";
@@ -30,6 +31,16 @@ pub struct Change {
 }
 
 pub const KEEP_CHANGES: usize = 200;
+pub const MAX_PROFILES: usize = 50;
+
+/// A named set of settings for one GPU (by UUID), as the helper's words.
+#[aio::data]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Profile {
+    pub name: String,
+    pub gpu: String,
+    pub ops: Vec<String>,
+}
 
 #[aio::cell(persist, coalesce, custom_default, id = "prefs")]
 pub struct Prefs {
@@ -46,6 +57,7 @@ pub struct Prefs {
     pub gpu: u32,
     pub page: String,
     pub changes: Vec<Change>,
+    pub profiles: Vec<Profile>,
 }
 
 impl Default for Prefs {
@@ -60,6 +72,7 @@ impl Default for Prefs {
             gpu: 0,
             page: "overview".into(),
             changes: vec![],
+            profiles: vec![],
         }
     }
 }
@@ -115,6 +128,24 @@ impl Prefs {
         self.changes.clear();
     }
 
+    /// Save (or replace) GPU `gpu`'s profile `name`.
+    pub fn save_profile(&mut self, name: String, gpu: String, ops: Vec<String>) -> aio::Result {
+        let name = name.trim().to_string();
+        ensure!(!name.is_empty() && name.chars().count() <= 40, "a profile needs a name of 1–40 characters");
+        ensure!(!ops.is_empty(), "a profile needs at least one setting");
+        if let Some(bad) = ops.iter().find_map(|o| crate::tune::Op::parse(o).err()) {
+            reject!("{bad}");
+        }
+        self.profiles.retain(|p| !(p.name == name && p.gpu == gpu));
+        ensure!(self.profiles.len() < MAX_PROFILES, "at most {MAX_PROFILES} profiles");
+        self.profiles.push(Profile { name, gpu, ops });
+        Ok(())
+    }
+
+    pub fn delete_profile(&mut self, name: String, gpu: String) {
+        self.profiles.retain(|p| !(p.name == name && p.gpu == gpu));
+    }
+
     /// Samples the charts keep for the window at this period.
     #[derived]
     pub fn keep(&self) -> usize {
@@ -145,6 +176,24 @@ mod tests {
         p.show(1, "memory".into()).unwrap();
         assert_eq!((p.state().gpu, p.state().page.as_str()), (1, "memory"));
         assert_eq!(p.state().interval_ms, 500, "a refusal changed nothing");
+    }
+
+    #[test]
+    fn profiles_are_checked_named_and_replaced() {
+        let mut t = TestCells::new();
+        let p = t.cell::<Prefs>();
+        let words = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        p.save_profile(" Night ".into(), "GPU-a".into(), words(&["power-limit=90"])).unwrap();
+        p.save_profile("Night".into(), "GPU-a".into(), words(&["power-limit=100", "fan=auto"])).unwrap();
+        p.save_profile("Night".into(), "GPU-b".into(), words(&["power-limit=80"])).unwrap();
+        let s = p.state();
+        assert_eq!(s.profiles.len(), 2, "same name and GPU: replaced; another GPU: its own");
+        assert_eq!(s.profiles[0].ops, ["power-limit=100", "fan=auto"]);
+        assert!(p.save_profile("".into(), "GPU-a".into(), words(&["fan=auto"])).is_err());
+        assert!(p.save_profile("x".into(), "GPU-a".into(), words(&[])).is_err());
+        assert!(p.save_profile("x".into(), "GPU-a".into(), words(&["format=disk"])).is_err());
+        p.delete_profile("Night".into(), "GPU-b".into()).unwrap();
+        assert_eq!(p.state().profiles.len(), 1);
     }
 
     #[test]

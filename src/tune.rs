@@ -5,8 +5,15 @@
 //! for every setting: X11 or Wayland, no Coolbits, no other tool.
 use crate::model::Info;
 
-/// The first argument that makes the binary the root helper.
+/// The first argument that makes the binary the root helper: apply now.
 pub const FLAG: &str = "--apply";
+/// Save GPU `<uuid>`'s boot settings (`--boot-set <uuid> <op>…`) or remove them (`--boot-clear <uuid>`).
+pub const BOOT_SET: &str = "--boot-set";
+pub const BOOT_CLEAR: &str = "--boot-clear";
+/// Run by the boot unit: apply the saved settings.
+pub const BOOT: &str = "--boot";
+/// Every first argument the helper answers.
+pub const FLAGS: [&str; 4] = [FLAG, BOOT_SET, BOOT_CLEAR, BOOT];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -119,6 +126,47 @@ impl Op {
     }
 }
 
+/// Ready-made sets for `gpu`: name, what it does, its ops.
+pub fn presets(gpu: &Info) -> Vec<(&'static str, &'static str, Vec<Op>)> {
+    let w = |mw: Option<u32>| mw.map(|v| v / 1000);
+    let fans = if gpu.fans > 0 { vec![Op::Fan(None)] } else { vec![] };
+    let offsets = if gpu.offset_range.iter().all(Option::is_some) { vec![Op::Offsets(0, 0)] } else { vec![] };
+    let mut out = vec![];
+    if let Some(d) = w(gpu.power_default) {
+        let stock = [vec![Op::PowerLimit(d), Op::ResetGpu, Op::ResetMem], offsets, fans.clone()].concat();
+        out.push(("Stock", "the factory power limit, clocks free, no offsets, automatic fans", stock));
+        if let Some(lo) = w(gpu.power_min) {
+            let quiet = (d * 7 / 10).max(lo);
+            out.push(("Quiet", "70 % power: cooler and quieter, a little slower", [vec![Op::PowerLimit(quiet)], fans].concat()));
+        }
+    }
+    if let Some(hi) = w(gpu.power_max) {
+        out.push(("Max", "the highest power limit, driver kept loaded", vec![Op::PowerLimit(hi), Op::Persistence(true)]));
+    }
+    out
+}
+
+/// GPU settings as they are now, as ops (clock locks NVML can't read back).
+pub fn current(s: &crate::model::Sample, gpu: &Info) -> Vec<Op> {
+    let mut out = vec![];
+    if let Some(l) = s.power_limit {
+        out.push(Op::PowerLimit(l / 1000));
+    }
+    if let Some(p) = s.persistence {
+        out.push(Op::Persistence(p));
+    }
+    if let Some(m) = s.compute_mode.and_then(|n| [0, 2, 3].into_iter().find(|m| compute_mode_name(*m) == n)) {
+        out.push(Op::ComputeMode(m));
+    }
+    if let [Some(g), Some(m)] = s.offset {
+        out.push(Op::Offsets(g, m));
+    }
+    if gpu.fans > 0 {
+        out.push(Op::Fan(s.fan_manual.iter().any(|m| *m).then(|| s.fan_avg().unwrap_or(0))));
+    }
+    out
+}
+
 /// The helper's arguments for `ops` on GPU `uuid`.
 pub fn argv(uuid: &str, ops: &[Op]) -> Vec<String> {
     [FLAG.to_string(), uuid.to_string()].into_iter().chain(ops.iter().map(Op::arg)).collect()
@@ -156,6 +204,18 @@ fn helper_exe() -> Result<std::path::PathBuf, String> {
 /// asks for the password), directly when already root. The helper's words.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn run(uuid: &str, ops: &[Op]) -> Result<String, String> {
+    run_helper(argv(uuid, ops))
+}
+
+/// Save `ops` as GPU `uuid`'s boot settings (none: remove them), as root.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn boot_set(uuid: &str, ops: &[Op]) -> Result<String, String> {
+    let flag = if ops.is_empty() { BOOT_CLEAR } else { BOOT_SET };
+    run_helper([flag.to_string(), uuid.to_string()].into_iter().chain(ops.iter().map(Op::arg)).collect())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_helper(args: Vec<String>) -> Result<String, String> {
     let exe = helper_exe()?;
     let mut cmd = if crate::helper::is_root() {
         std::process::Command::new(&exe)
@@ -164,7 +224,7 @@ pub fn run(uuid: &str, ops: &[Op]) -> Result<String, String> {
         c.arg(&exe);
         c
     };
-    let out = cmd.args(argv(uuid, ops)).output().map_err(|e| format!("pkexec: {e}"))?;
+    let out = cmd.args(args).output().map_err(|e| format!("pkexec: {e}"))?;
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
     let (said, err) = (text(&out.stdout), text(&out.stderr));
     match out.status.code() {
@@ -215,6 +275,27 @@ mod tests {
         assert!(Op::Offsets(200, 1000).check(&g).is_ok());
         assert_eq!(Op::Offsets(1500, 0).check(&g).unwrap_err(), "graphics offset (MHz) must be -500–1000");
         assert!(Op::Offsets(0, -2000).check(&g).is_err());
+    }
+
+    #[test]
+    fn presets_and_the_current_state_stay_inside_the_gpus_limits() {
+        let g = Info { power_default: Some(145_000), ..gpu() };
+        let p = presets(&g);
+        let names: Vec<_> = p.iter().map(|x| x.0).collect();
+        assert_eq!(names, ["Stock", "Quiet", "Max"]);
+        assert!(p.iter().all(|(_, _, ops)| ops.iter().all(|o| o.check(&g).is_ok())), "every preset is valid");
+        assert_eq!(p[1].2[0], Op::PowerLimit(101), "70 % of 145 W");
+        assert!(presets(&Info::default()).is_empty(), "no limits known: nothing to offer");
+        let s = crate::model::Sample {
+            power_limit: Some(120_000),
+            persistence: Some(true),
+            compute_mode: Some("Exclusive process"),
+            offset: [Some(100), Some(-50)],
+            fan_pct: vec![60],
+            fan_manual: vec![true],
+            ..Default::default()
+        };
+        assert_eq!(current(&s, &g), [Op::PowerLimit(120), Op::Persistence(true), Op::ComputeMode(3), Op::Offsets(100, -50), Op::Fan(Some(60))]);
     }
 
     #[test]

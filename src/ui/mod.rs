@@ -2,6 +2,7 @@
 mod events;
 mod fleet;
 mod hardware;
+mod history;
 mod memory;
 mod overview;
 mod performance;
@@ -85,6 +86,7 @@ fn Keys() -> View {
     use_global_key("6", go(5));
     use_global_key("7", go(6));
     use_global_key("8", go(7));
+    use_global_key("9", go(8));
     use_global_key("0", |_| _ = act!(show(shown(), FLEET.to_string())));
     let step = |d: i64| {
         let n = INFOS.with(Vec::len) as i64;
@@ -216,6 +218,7 @@ fn Page(g: u32, page: String) -> View {
                 "hardware" => rsx! { hardware::Hardware { g } },
                 "tuning" => rsx! { tuning::Tuning { g } },
                 "events" => rsx! { events::Events { g } },
+                "history" => rsx! { history::HistoryPage { g } },
                 _ => rsx! { overview::Overview { g } },
             }}
         }

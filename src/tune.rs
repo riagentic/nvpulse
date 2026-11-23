@@ -1,8 +1,12 @@
-//! Changing a GPU's settings: each change is a checked `Op`, turned into
-//! the one command that does it. Driver settings need root, so they run
-//! through `pkexec` (the desktop asks for the password); fan and offset
-//! settings go through `nvidia-settings` on X11 and need Coolbits.
+//! Changing a GPU's settings. Each change is a checked `Op`; the app hands
+//! a list of them, as `key=value` words, to its own binary run as root
+//! (`gpu-pulse --apply <uuid> <op>…` through `pkexec`), which checks them
+//! again against the GPU and applies them through NVML (`helper`). One path
+//! for every setting: X11 or Wayland, no Coolbits, no other tool.
 use crate::model::Info;
+
+/// The first argument that makes the binary the root helper.
+pub const FLAG: &str = "--apply";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -18,15 +22,22 @@ pub enum Op {
     ComputeMode(u32),
     /// Percent, all fans; `None` gives the fans back to the driver.
     Fan(Option<u32>),
-    /// MHz offsets: graphics, memory transfer rate.
+    /// MHz offsets: graphics, memory.
     Offsets(i32, i32),
 }
 
-/// Who runs a command.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum As {
-    Root,
-    User,
+pub fn compute_mode_name(m: u32) -> &'static str {
+    match m {
+        0 => "Default",
+        2 => "Prohibited",
+        3 => "Exclusive process",
+        _ => "Unknown",
+    }
+}
+
+fn pair<T: std::str::FromStr>(v: &str) -> Option<(T, T)> {
+    let (a, b) = v.split_once(',')?;
+    Some((a.parse().ok()?, b.parse().ok()?))
 }
 
 impl Op {
@@ -46,113 +57,123 @@ impl Op {
         }
     }
 
+    /// The word the helper takes for it.
+    pub fn arg(&self) -> String {
+        match self {
+            Op::Persistence(on) => format!("persistence={}", u8::from(*on)),
+            Op::PowerLimit(w) => format!("power-limit={w}"),
+            Op::LockGpu(a, b) => format!("lock-gpu={a},{b}"),
+            Op::ResetGpu => "reset-gpu".into(),
+            Op::LockMem(a, b) => format!("lock-mem={a},{b}"),
+            Op::ResetMem => "reset-mem".into(),
+            Op::ComputeMode(m) => format!("compute-mode={m}"),
+            Op::Fan(Some(p)) => format!("fan={p}"),
+            Op::Fan(None) => "fan=auto".into(),
+            Op::Offsets(g, m) => format!("offsets={g},{m}"),
+        }
+    }
+
+    /// The op a word names; anything else is refused, saying which.
+    pub fn parse(word: &str) -> Result<Op, String> {
+        let (k, v) = word.split_once('=').unwrap_or((word, ""));
+        let op = match (k, v) {
+            ("persistence", "1") => Some(Op::Persistence(true)),
+            ("persistence", "0") => Some(Op::Persistence(false)),
+            ("power-limit", w) => w.parse().ok().map(Op::PowerLimit),
+            ("lock-gpu", v) => pair(v).map(|(a, b)| Op::LockGpu(a, b)),
+            ("reset-gpu", "") => Some(Op::ResetGpu),
+            ("lock-mem", v) => pair(v).map(|(a, b)| Op::LockMem(a, b)),
+            ("reset-mem", "") => Some(Op::ResetMem),
+            ("compute-mode", m) => m.parse().ok().map(Op::ComputeMode),
+            ("fan", "auto") => Some(Op::Fan(None)),
+            ("fan", p) => p.parse().ok().map(|p| Op::Fan(Some(p))),
+            ("offsets", v) => pair(v).map(|(g, m)| Op::Offsets(g, m)),
+            _ => None,
+        };
+        op.ok_or_else(|| format!("not a setting: {word:?}"))
+    }
+
     /// Refuses a value the GPU can't take, saying why.
     pub fn check(&self, gpu: &Info) -> Result<(), String> {
-        let within = |v: u32, lo: Option<u32>, hi: Option<u32>, what: &str| match (lo, hi) {
-            (Some(lo), Some(hi)) if v < lo || v > hi => Err(format!("{what} must be {lo}–{hi}")),
-            _ => Ok(()),
-        };
+        fn within<T: PartialOrd + std::fmt::Display>(v: T, range: Option<(T, T)>, what: &str) -> Result<(), String> {
+            match range {
+                Some((lo, hi)) if v < lo || v > hi => Err(format!("{what} must be {lo}–{hi}")),
+                _ => Ok(()),
+            }
+        }
+        let both = |a: Option<u32>, b: Option<u32>| a.zip(b);
         match *self {
-            Op::PowerLimit(w) => within(w * 1000, gpu.power_min, gpu.power_max, "power limit (mW)"),
+            Op::PowerLimit(w) => within(w, both(gpu.power_min.map(|v| v / 1000), gpu.power_max.map(|v| v / 1000)), "power limit (W)"),
             Op::LockGpu(a, b) | Op::LockMem(a, b) if a > b => Err("the lowest clock is above the highest".into()),
-            Op::LockGpu(_, b) => within(b, Some(0), gpu.max_clk[0], "GPU clock (MHz)"),
-            Op::LockMem(_, b) => within(b, Some(0), gpu.max_clk[2], "memory clock (MHz)"),
+            Op::LockGpu(_, b) => within(b, gpu.max_clk[0].map(|m| (0, m)), "GPU clock (MHz)"),
+            Op::LockMem(_, b) => within(b, gpu.max_clk[2].map(|m| (0, m)), "memory clock (MHz)"),
             Op::ComputeMode(m) if ![0, 2, 3].contains(&m) => Err(format!("no compute mode {m}")),
-            Op::Fan(Some(p)) => within(p, gpu.fan_range.map(|r| r.0).or(Some(0)), gpu.fan_range.map(|r| r.1).or(Some(100)), "fan speed (%)"),
-            Op::Offsets(g, m) if !(-1000..=1500).contains(&g) || !(-2000..=3000).contains(&m) => {
-                Err("offsets out of range: graphics −1000…+1500, memory −2000…+3000 MHz".into())
+            Op::Fan(Some(_)) if gpu.fans == 0 => Err("this GPU has no fan to set".into()),
+            Op::Fan(Some(p)) => within(p, Some(gpu.fan_range.unwrap_or((0, 100))), "fan speed (%)"),
+            Op::Offsets(g, m) => {
+                within(g, gpu.offset_range[0], "graphics offset (MHz)")?;
+                within(m, gpu.offset_range[1], "memory offset (MHz)")
             }
             _ => Ok(()),
         }
     }
+}
 
-    /// The program and its arguments for GPU `gpu` (whose fans are
-    /// nvidia-settings' `fans`: numbered across all GPUs), and who must run it.
-    pub fn command(&self, gpu: u32, fans: std::ops::Range<u32>) -> (As, Vec<String>) {
-        let smi = |args: &[String]| {
-            let mut v = vec!["nvidia-smi".to_string(), "-i".into(), gpu.to_string()];
-            v.extend_from_slice(args);
-            (As::Root, v)
-        };
-        let s = |x: &str| x.to_string();
-        let settings = |attrs: Vec<String>| {
-            let mut v = vec![s("nvidia-settings")];
-            for a in attrs {
-                v.push(s("-a"));
-                v.push(a);
-            }
-            (As::User, v)
-        };
-        match *self {
-            Op::Persistence(on) => smi(&[s("-pm"), s(if on { "1" } else { "0" })]),
-            Op::PowerLimit(w) => smi(&[s("-pl"), w.to_string()]),
-            Op::LockGpu(a, b) => smi(&[s("-lgc"), format!("{a},{b}")]),
-            Op::ResetGpu => smi(&[s("-rgc")]),
-            Op::LockMem(a, b) => smi(&[s("-lmc"), format!("{a},{b}")]),
-            Op::ResetMem => smi(&[s("-rmc")]),
-            Op::ComputeMode(m) => smi(&[s("-c"), m.to_string()]),
-            Op::Fan(Some(p)) => settings(
-                std::iter::once(format!("[gpu:{gpu}]/GPUFanControlState=1"))
-                    .chain(fans.map(|f| format!("[fan:{f}]/GPUTargetFanSpeed={p}")))
-                    .collect(),
-            ),
-            Op::Fan(None) => settings(vec![format!("[gpu:{gpu}]/GPUFanControlState=0")]),
-            Op::Offsets(g, m) => settings(vec![
-                format!("[gpu:{gpu}]/GPUGraphicsClockOffsetAllPerformanceLevels={g}"),
-                format!("[gpu:{gpu}]/GPUMemoryTransferRateOffsetAllPerformanceLevels={m}"),
-            ]),
-        }
+/// The helper's arguments for `ops` on GPU `uuid`.
+pub fn argv(uuid: &str, ops: &[Op]) -> Vec<String> {
+    [FLAG.to_string(), uuid.to_string()].into_iter().chain(ops.iter().map(Op::arg)).collect()
+}
+
+/// The command as a person would type it.
+pub fn shell_line(uuid: &str, ops: &[Op]) -> String {
+    format!("sudo gpu-pulse {}", argv(uuid, ops).join(" "))
+}
+
+/// The helper's words for `args` (after `FLAG`): the GPU and its ops.
+pub fn parse_args(args: &[String]) -> Result<(String, Vec<Op>), String> {
+    let (uuid, words) = args.split_first().ok_or("which GPU? give its UUID")?;
+    if !uuid.starts_with("GPU-") || !uuid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(format!("not a GPU UUID: {uuid:?}"));
     }
-}
-
-pub fn compute_mode_name(m: u32) -> &'static str {
-    match m {
-        0 => "Default",
-        2 => "Prohibited",
-        3 => "Exclusive process",
-        _ => "Unknown",
+    if words.is_empty() {
+        return Err("nothing to apply".into());
     }
+    let ops = words.iter().map(|w| Op::parse(w)).collect::<Result<Vec<_>, _>>()?;
+    Ok((uuid.clone(), ops))
 }
 
-/// The same command as it would be typed, for the person to read or copy.
-pub fn shell_line(who: As, argv: &[String]) -> String {
-    let quoted = argv.iter().map(|a| if a.contains([' ', '[', ']']) { format!("'{a}'") } else { a.clone() });
-    let line = quoted.collect::<Vec<_>>().join(" ");
-    if who == As::Root { format!("sudo {line}") } else { line }
-}
-
-/// Run `op` on GPU `gpu` now; the command's own words on failure.
+/// The program to start the helper with: the AppImage file when running
+/// from one (root can't enter its user-mounted image), else this binary.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run(op: &Op, gpu: u32, fans: std::ops::Range<u32>) -> Result<String, String> {
-    let (who, argv) = op.command(gpu, fans);
-    let mut cmd = match who {
-        // pkexec asks through the desktop's agent; root already: no need.
-        As::Root if !is_root() => {
-            let mut c = std::process::Command::new("pkexec");
-            c.args(&argv);
-            c
-        }
-        _ => {
-            let mut c = std::process::Command::new(&argv[0]);
-            c.args(&argv[1..]);
-            c
-        }
+fn helper_exe() -> Result<std::path::PathBuf, String> {
+    match std::env::var_os("APPIMAGE") {
+        Some(p) => Ok(p.into()),
+        None => std::env::current_exe().map_err(|e| format!("can't find this program: {e}")),
+    }
+}
+
+/// Apply `ops` to GPU `uuid` now: as root through `pkexec` (the desktop
+/// asks for the password), directly when already root. The helper's words.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run(uuid: &str, ops: &[Op]) -> Result<String, String> {
+    let exe = helper_exe()?;
+    let mut cmd = if crate::helper::is_root() {
+        std::process::Command::new(&exe)
+    } else {
+        let mut c = std::process::Command::new("pkexec");
+        c.arg(&exe);
+        c
     };
-    let out = cmd.output().map_err(|e| format!("{}: {e}", argv[0]))?;
+    let out = cmd.args(argv(uuid, ops)).output().map_err(|e| format!("pkexec: {e}"))?;
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
-    let (stdout, stderr) = (text(&out.stdout), text(&out.stderr));
-    // nvidia-settings exits 0 even when an attribute was refused: it says so.
-    let refused = stdout.contains("ERROR") || stderr.contains("ERROR");
-    match (out.status.success() && !refused, out.status.code()) {
-        (true, _) => Ok(if stdout.is_empty() { "done".into() } else { stdout }),
-        (false, Some(126 | 127)) if who == As::Root => Err("Authorization was cancelled or refused.".into()),
-        _ => Err([stderr, stdout].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")),
+    let (said, err) = (text(&out.stdout), text(&out.stderr));
+    match out.status.code() {
+        Some(0) => Ok(said),
+        // pkexec: 126 the dialog was dismissed, 127 not authorized (or no such program: then it says so).
+        Some(126) => Err("Authorization was cancelled.".into()),
+        Some(127) if err.is_empty() || err.contains("Not authorized") => Err("Not authorized to change GPU settings.".into()),
+        _ => Err([err, said].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")),
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn is_root() -> bool {
-    std::fs::read_to_string("/proc/self/status").ok().and_then(|s| crate::model::status_uid(&s)) == Some(0)
 }
 
 /// Ask process `pid` to end (SIGTERM), as the person running the app.
@@ -171,7 +192,9 @@ mod tests {
             power_min: Some(80_000),
             power_max: Some(145_000),
             max_clk: [Some(2617), None, Some(14001), None],
+            fans: 1,
             fan_range: Some((30, 100)),
+            offset_range: [Some((-500, 1000)), Some((-1000, 3000))],
             ..Default::default()
         }
     }
@@ -180,34 +203,58 @@ mod tests {
     fn values_outside_the_gpus_range_are_refused() {
         let g = gpu();
         assert!(Op::PowerLimit(120).check(&g).is_ok());
-        assert_eq!(Op::PowerLimit(200).check(&g).unwrap_err(), "power limit (mW) must be 80000–145000");
+        assert_eq!(Op::PowerLimit(200).check(&g).unwrap_err(), "power limit (W) must be 80–145");
         assert!(Op::LockGpu(2000, 1000).check(&g).is_err(), "min above max");
         assert!(Op::LockGpu(210, 3000).check(&g).is_err(), "above the GPU's top clock");
         assert!(Op::LockGpu(210, 2617).check(&g).is_ok());
         assert!(Op::LockMem(405, 20000).check(&g).is_err());
         assert!(Op::ComputeMode(1).check(&g).is_err(), "mode 1 is gone from the driver");
         assert!(Op::Fan(Some(10)).check(&g).is_err(), "below the fan's minimum");
+        assert!(Op::Fan(Some(50)).check(&Info { fans: 0, ..g.clone() }).is_err(), "no fan");
         assert!(Op::Fan(None).check(&g).is_ok());
         assert!(Op::Offsets(200, 1000).check(&g).is_ok());
-        assert!(Op::Offsets(5000, 0).check(&g).is_err());
+        assert_eq!(Op::Offsets(1500, 0).check(&g).unwrap_err(), "graphics offset (MHz) must be -500–1000");
+        assert!(Op::Offsets(0, -2000).check(&g).is_err());
     }
 
     #[test]
-    fn each_op_is_one_exact_command() {
-        let line = |op: Op| {
-            let (who, argv) = op.command(1, 2..4);
-            shell_line(who, &argv)
-        };
-        assert_eq!(line(Op::PowerLimit(120)), "sudo nvidia-smi -i 1 -pl 120");
-        assert_eq!(line(Op::Persistence(true)), "sudo nvidia-smi -i 1 -pm 1");
-        assert_eq!(line(Op::LockGpu(210, 2000)), "sudo nvidia-smi -i 1 -lgc 210,2000");
-        assert_eq!(line(Op::ResetMem), "sudo nvidia-smi -i 1 -rmc");
-        assert_eq!(line(Op::ComputeMode(3)), "sudo nvidia-smi -i 1 -c 3");
-        assert_eq!(
-            line(Op::Fan(Some(60))),
-            "nvidia-settings -a '[gpu:1]/GPUFanControlState=1' -a '[fan:2]/GPUTargetFanSpeed=60' -a '[fan:3]/GPUTargetFanSpeed=60'"
-        );
-        assert_eq!(line(Op::Fan(None)), "nvidia-settings -a '[gpu:1]/GPUFanControlState=0'");
-        assert_eq!(Op::Offsets(100, -200).label(), "Clock offsets: graphics +100 MHz, memory -200 MHz");
+    fn every_op_round_trips_through_its_word() {
+        let all = [
+            Op::Persistence(true),
+            Op::Persistence(false),
+            Op::PowerLimit(120),
+            Op::LockGpu(210, 2000),
+            Op::ResetGpu,
+            Op::LockMem(405, 14001),
+            Op::ResetMem,
+            Op::ComputeMode(3),
+            Op::Fan(Some(60)),
+            Op::Fan(None),
+            Op::Offsets(-100, 500),
+        ];
+        for op in all {
+            assert_eq!(Op::parse(&op.arg()), Ok(op.clone()), "{}", op.arg());
+        }
+    }
+
+    #[test]
+    fn the_helper_takes_only_a_uuid_and_known_words() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let (uuid, ops) = parse_args(&a(&["GPU-2dc7-ab", "power-limit=120", "fan=auto"])).unwrap();
+        assert_eq!((uuid.as_str(), ops), ("GPU-2dc7-ab", vec![Op::PowerLimit(120), Op::Fan(None)]));
+        for bad in [
+            &["GPU-1"][..],
+            &["0", "reset-gpu"],
+            &["GPU-1;rm", "reset-gpu"],
+            &["GPU-1", "power-limit=abc"],
+            &["GPU-1", "power-limit=-5"],
+            &["GPU-1", "persistence=yes"],
+            &["GPU-1", "reset-gpu=1"],
+            &["GPU-1", "/bin/sh"],
+        ] {
+            assert!(parse_args(&a(bad)).is_err(), "{bad:?}");
+        }
+        assert!(parse_args(&[]).is_err());
+        assert_eq!(shell_line("GPU-1", &[Op::PowerLimit(120)]), "sudo gpu-pulse --apply GPU-1 power-limit=120");
     }
 }

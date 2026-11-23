@@ -117,7 +117,7 @@ impl Probe for Sim {
 // ---------- NVML ----------
 
 #[cfg(not(target_arch = "wasm32"))]
-mod nv {
+pub(crate) mod nv {
     use super::*;
     use crate::model;
     use nvml_wrapper::enum_wrappers::device::{
@@ -233,22 +233,35 @@ mod nv {
         }
     }
 
-    /// The graphics clocks GPU `d` offers at memory clock `mem`. Asked of NVML
-/// directly: the wrapper takes INSUFFICIENT_SIZE as success and hands back
-/// 128 zeros when a GPU has more steps (Blackwell has hundreds).
-fn gfx_clocks(nvml: &Nvml, d: &Device, mem: u32) -> Vec<u32> {
-    let mut buf = vec![0u32; 2048];
-    let mut n = buf.len() as u32;
-    // SAFETY: `d` is a live handle of `nvml`; `buf` has room for `n` clocks.
-    let code = unsafe { nvml.lib().nvmlDeviceGetSupportedGraphicsClocks(d.handle(), mem, &mut n, buf.as_mut_ptr()) };
-    if code != 0 {
-        return vec![];
+    /// The offset range NVML allows for one clock domain (not wrapped by
+    /// nvml-wrapper: asked of the library directly).
+    fn offset_range(
+        f: unsafe fn(&nvml_wrapper_sys::bindings::NvmlLib, nvml_wrapper_sys::bindings::nvmlDevice_t, *mut i32, *mut i32) -> u32,
+        nvml: &Nvml,
+        d: &Device,
+    ) -> Option<(i32, i32)> {
+        let (mut lo, mut hi) = (0i32, 0i32);
+        // SAFETY: `d` is a live handle of `nvml`; both outputs are plain ints.
+        let code = unsafe { f(nvml.lib(), d.handle(), &mut lo, &mut hi) };
+        (code == 0 && lo < hi).then_some((lo, hi))
     }
-    buf.truncate(n as usize);
-    buf
-}
 
-fn info(nvml: &Nvml, index: u32, d: &Device) -> Info {
+    /// The graphics clocks GPU `d` offers at memory clock `mem`. Asked of NVML
+    /// directly: the wrapper takes INSUFFICIENT_SIZE as success and hands back
+    /// 128 zeros when a GPU has more steps (Blackwell has hundreds).
+    fn gfx_clocks(nvml: &Nvml, d: &Device, mem: u32) -> Vec<u32> {
+        let mut buf = vec![0u32; 2048];
+        let mut n = buf.len() as u32;
+        // SAFETY: `d` is a live handle of `nvml`; `buf` has room for `n` clocks.
+        let code = unsafe { nvml.lib().nvmlDeviceGetSupportedGraphicsClocks(d.handle(), mem, &mut n, buf.as_mut_ptr()) };
+        if code != 0 {
+            return vec![];
+        }
+        buf.truncate(n as usize);
+        buf
+    }
+
+    pub(crate) fn info(nvml: &Nvml, index: u32, d: &Device) -> Info {
         let pci = d.pci_info().ok();
         let limits = d.power_management_limit_constraints().ok();
         let th = |t| d.temperature_threshold(t).ok();
@@ -301,6 +314,10 @@ fn info(nvml: &Nvml, index: u32, d: &Device) -> Info {
             ecc: d.is_ecc_enabled().ok().map(|e| e.currently_enabled),
             gfx_clocks: top_mem.map(|m| gfx_clocks(nvml, d, m)).unwrap_or_default(),
             mem_clocks: d.supported_memory_clocks().unwrap_or_default(),
+            offset_range: [
+                offset_range(nvml_wrapper_sys::bindings::NvmlLib::nvmlDeviceGetGpcClkMinMaxVfOffset, nvml, d),
+                offset_range(nvml_wrapper_sys::bindings::NvmlLib::nvmlDeviceGetMemClkMinMaxVfOffset, nvml, d),
+            ],
         }
     }
 

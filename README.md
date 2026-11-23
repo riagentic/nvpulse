@@ -21,8 +21,10 @@ Keys: `1`–`7` pages · `[` `]` GPU · `Space` pause · `,` settings.
 ## Notes
 
 - VRAM *contents* are private to each process; the map shows who owns what, the deepest view the driver gives.
-- Driver settings run `nvidia-smi` through `pkexec` (the desktop asks for the password). Fans and
-  offsets run `nvidia-settings` and need X11 with Coolbits (4 fans, 8 offsets).
+- Every change runs the app's own binary as root through `pkexec` (the desktop asks for the
+  password): `gpu-pulse --apply <GPU-UUID> power-limit=120 fan=60 …`. It parses only known
+  settings, checks each against the GPU's own limits and applies it through NVML: X11 or
+  Wayland, no Coolbits, no other tool.
 - Needs the NVIDIA driver (`libnvidia-ml.so.1`). No driver: the app says so.
 
 ## Develop

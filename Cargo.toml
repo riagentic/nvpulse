@@ -18,6 +18,7 @@ publish.workspace = true
 aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.4.1", features = ["kit"] }
 nvml-wrapper = "0.13"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+nvml-wrapper-sys = "0.10"
 
 # `aio::testing` for the tests alone: the app's own builds leave it out.
 [dev-dependencies]

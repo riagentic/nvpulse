@@ -417,6 +417,7 @@ dependencies = [
  "aio-rs",
  "chrono",
  "nvml-wrapper",
+ "nvml-wrapper-sys",
 ]
 
 [[package]]

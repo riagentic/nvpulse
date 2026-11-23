@@ -58,6 +58,8 @@ pub struct Info {
     /// Graphics clocks the GPU supports at its top memory clock, MHz.
     pub gfx_clocks: Vec<u32>,
     pub mem_clocks: Vec<u32>,
+    /// The clock offsets the GPU takes, MHz: graphics, memory.
+    pub offset_range: [Option<(i32, i32)>; 2],
 }
 
 /// One process using a GPU.

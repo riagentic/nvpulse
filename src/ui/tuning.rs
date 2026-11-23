@@ -1,6 +1,6 @@
 //! Changing the GPU: power limit, persistence, clock locks, compute mode,
 //! fans and offsets. Each change shows its exact command first, asks for
-//! the password through the desktop when it needs root, and is logged.
+//! the password through the desktop (root applies it), and is logged.
 use super::widgets::Panel;
 use crate::live::{INFOS, at, info};
 use crate::model;
@@ -12,12 +12,8 @@ use aio::ui::prelude::*;
 /// A change is running (the password dialog may be open).
 static BUSY: Global<bool> = Global::new(|| false);
 
-/// nvidia-settings numbers fans across all GPUs: GPU `g`'s are after the others'.
-fn fans_of(g: u32) -> std::ops::Range<u32> {
-    INFOS.with(|v| {
-        let start: u32 = v.iter().take(g as usize).map(|i| i.fans).sum();
-        start..start + v.get(g as usize).map_or(0, |i| i.fans)
-    })
+fn uuid(g: u32) -> String {
+    info(g, |i| i.uuid.clone()).unwrap_or_default()
 }
 
 /// Check `op`, run it off the UI thread, say how it went and log it.
@@ -28,10 +24,9 @@ fn apply(g: u32, op: Op) {
         return;
     }
     BUSY.set(true);
-    let fans = fans_of(g);
     spawn_forever(async move {
         let what = op.label();
-        let done = aio::rt().spawn_blocking(move || tune::run(&op, g, fans)).await.unwrap_or_else(|e| Err(e.to_string()));
+        let done = aio::rt().spawn_blocking(move || tune::run(&gpu.uuid, &[op])).await.unwrap_or_else(|e| Err(e.to_string()));
         match &done {
             Ok(_) => _ = toast(format!("{what}: done"), Tone::Success),
             Err(e) => _ = toast(format!("{what}: {e}"), Tone::Error),
@@ -49,7 +44,7 @@ fn apply(g: u32, op: Op) {
 #[component]
 fn Cmd(g: u32, op: Prop<Op>) -> View {
     rsx! {
-        code { class: "cmd-line", {let (who, argv) = op.get().command(g, fans_of(g)); tune::shell_line(who, &argv)} }
+        code { class: "cmd-line", {tune::shell_line(&uuid(g), &[op.get()])} }
     }
 }
 
@@ -90,8 +85,8 @@ pub fn Tuning(g: u32) -> View {
     rsx! {
         div { class: "alert t-info",
             b { "Careful: " }
-            "these change how the GPU runs until the next reboot (persistence and compute mode until the driver reloads). "
-            "Driver settings need administrator rights: your desktop will ask for your password."
+            "these change how the GPU runs until the driver reloads or the machine reboots. "
+            "They need administrator rights: your desktop asks for your password, then GPU Pulse applies the change through the driver."
         }
         div { class: "tune-grid",
             Panel { title: "Power limit",
@@ -164,7 +159,7 @@ pub fn Tuning(g: u32) -> View {
                             oninput: move |e| fan.set(num(&e.value()).unwrap_or(fmin)) }
                         b { class: "mono", "{fan}%" }
                     }
-                    p { class: "muted", "Needs X11 and Coolbits (bit 4) in the X config. A fixed speed stays until you set Automatic." }
+                    p { class: "muted", "A fixed speed stays until you set Automatic (or reboot). Too low a speed overheats the GPU: it then slows itself down." }
                     Cmd { g, op: Op::Fan(Some(fan.get())) }
                     div { class: "actions",
                         button { class: "btn primary", disabled: busy(), onclick: move |_| apply(g, Op::Fan(Some(fan.get()))), "Fix speed" }
@@ -173,7 +168,8 @@ pub fn Tuning(g: u32) -> View {
                 }
             }
             Panel { title: "Clock offsets",
-                p { class: "muted", "Overclock or underclock every performance level. Needs X11 and Coolbits (bit 8). Raise in small steps and test." }
+                p { class: "muted", {format!("Overclock or underclock every performance level. Allowed: graphics {}, memory {} MHz. Raise in small steps and test under load.",
+                    model::opt(gpu.offset_range[0], |(a, b)| format!("{a:+}…{b:+}")), model::opt(gpu.offset_range[1], |(a, b)| format!("{a:+}…{b:+}")))} }
                 div { class: "pair",
                     label { "Graphics (MHz)" input { r#type: "number", step: "15", value: "{goff}", oninput: move |e| goff.set(e.value()) } }
                     label { "Memory (MHz)" input { r#type: "number", step: "50", value: "{moff}", oninput: move |e| moff.set(e.value()) } }

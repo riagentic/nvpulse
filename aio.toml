@@ -1,0 +1,16 @@
+# aio.toml: the app's one config file, with the settings to look at first.
+# Every setting and its default: https://github.com/riagentic/aio-rs/blob/v0.4.1/docs/reference/aio-toml.md
+[app]
+id = "nvidia"           # its data's home: never change it once it ran
+name = "nvidia"
+mode = "standalone"         # standalone | client-server | client | server | cli
+version = "0.1"         # major.minor: ax numbers builds from git (0.1.<commit count>)
+lang = "en"             # the page's language, <html lang>
+dir = "ltr"             # ltr | rtl | auto: the page's direction, never guessed from lang
+maintainer = "riagentic <262168319+riagentic@users.noreply.github.com>" # "Name <email>": the Debian package's (ax build --deb)
+
+[history]
+keep = "90d"            # how long the event log keeps every step
+
+[capabilities]
+network = []            # hosts aio may reach besides this machine: "api.example.org", "*.example.org", "lan", "*"

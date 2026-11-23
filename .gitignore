@@ -1,0 +1,10 @@
+/target
+/.data
+/dist
+
+# Secrets and release keys: never committed
+.env
+*.key
+*.p12
+*.jks
+*.keystore

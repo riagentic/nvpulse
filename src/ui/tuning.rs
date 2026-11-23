@@ -44,6 +44,10 @@ fn at_boot(g: u32, ops: Vec<Op>) {
 
 /// Run `job` (it asks for the password) off the UI thread; toast and log `what`.
 fn run(g: u32, what: String, job: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    if crate::live::is_demo() {
+        _ = toast(format!("{what}: a demo GPU, nothing changed"), Tone::Info);
+        return;
+    }
     BUSY.set(true);
     spawn_forever(async move {
         let done = aio::rt().spawn_blocking(job).await.unwrap_or_else(|e| Err(e.to_string()));
@@ -142,8 +146,8 @@ pub fn Tuning(g: u32) -> View {
             Panel { title: "Lock GPU clocks",
                 p { class: "muted", {format!("Hold the graphics clock in a range ({gmin}–{gmax} MHz). Steady clocks for benchmarks, cooler and quieter capped low.")} }
                 div { class: "pair",
-                    label { "Lowest" input { r#type: "number", "data-t": "gpu-lo", value: "{glo}", oninput: move |e| glo.set(e.value()) } }
-                    label { "Highest" input { r#type: "number", "data-t": "gpu-hi", value: "{ghi}", oninput: move |e| ghi.set(e.value()) } }
+                    label { "Lowest" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", "data-t": "gpu-lo", value: "{glo}", oninput: move |e| glo.set(e.value()) } }
+                    label { "Highest" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", "data-t": "gpu-hi", value: "{ghi}", oninput: move |e| ghi.set(e.value()) } }
                 }
                 Cmd { g, op: lock_gpu() }
                 div { class: "actions",
@@ -154,8 +158,8 @@ pub fn Tuning(g: u32) -> View {
             Panel { title: "Lock memory clocks",
                 p { class: "muted", {format!("Hold the memory clock in a range ({mmin}–{mmax} MHz).")} }
                 div { class: "pair",
-                    label { "Lowest" input { r#type: "number", value: "{mlo}", oninput: move |e| mlo.set(e.value()) } }
-                    label { "Highest" input { r#type: "number", value: "{mhi}", oninput: move |e| mhi.set(e.value()) } }
+                    label { "Lowest" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", value: "{mlo}", oninput: move |e| mlo.set(e.value()) } }
+                    label { "Highest" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", value: "{mhi}", oninput: move |e| mhi.set(e.value()) } }
                 }
                 Cmd { g, op: lock_mem() }
                 div { class: "actions",
@@ -193,8 +197,8 @@ pub fn Tuning(g: u32) -> View {
                 p { class: "muted", {format!("Overclock or underclock every performance level. Allowed: graphics {}, memory {} MHz. Raise in small steps and test under load.",
                     model::opt(gpu.offset_range[0], |(a, b)| format!("{a:+}…{b:+}")), model::opt(gpu.offset_range[1], |(a, b)| format!("{a:+}…{b:+}")))} }
                 div { class: "pair",
-                    label { "Graphics (MHz)" input { r#type: "number", step: "15", value: "{goff}", oninput: move |e| goff.set(e.value()) } }
-                    label { "Memory (MHz)" input { r#type: "number", step: "50", value: "{moff}", oninput: move |e| moff.set(e.value()) } }
+                    label { "Graphics (MHz)" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", step: "15", value: "{goff}", oninput: move |e| goff.set(e.value()) } }
+                    label { "Memory (MHz)" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", step: "50", value: "{moff}", oninput: move |e| moff.set(e.value()) } }
                 }
                 Cmd { g, op: Op::Offsets(off(goff), off(moff)) }
                 div { class: "actions",
@@ -303,7 +307,7 @@ fn Profiles(g: u32) -> View {
                 }
             }
             div { class: "save-profile",
-                input { class: "search", "data-t": "profile-name", aria_label: "Profile name", placeholder: "Name, e.g. Night render",
+                input { onkeydown: |e| aio::kit::field_key(&e), class: "search", "data-t": "profile-name", aria_label: "Profile name", placeholder: "Name, e.g. Night render",
                     value: "{name}", oninput: move |e| name.set(e.value()) }
                 button { class: "btn", "data-t": "save-profile", disabled: name.with(|n| n.trim().is_empty()),
                     title: "Power limit, persistence, compute mode, offsets and fans as they are now (clock locks can't be read back)",

@@ -216,6 +216,9 @@ pub fn boot_set(uuid: &str, ops: &[Op]) -> Result<String, String> {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn run_helper(args: Vec<String>) -> Result<String, String> {
+    if aio::paths::in_sandbox() {
+        return Err("a test changes no GPU".into());
+    }
     let exe = helper_exe()?;
     let mut cmd = if crate::helper::is_root() {
         std::process::Command::new(&exe)

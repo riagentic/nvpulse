@@ -164,6 +164,21 @@ pub fn use_sampler() {
     });
 }
 
+/// Show the simulated GPUs instead (no driver here, and asked for a demo).
+pub fn start_demo() {
+    let mut p = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+    *p = probe::demo();
+    HIST.set(vec![]);
+    INFOS.set(p.infos());
+    take(p.sample(now_ms()), crate::prefs::prefs().keep());
+    SYSTEM.set(p.system());
+}
+
+/// Simulated GPUs are shown.
+pub fn is_demo() -> bool {
+    probe::DEMO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// A value from GPU `g`'s newest sample; read in a hole, it follows it.
 pub fn at<T>(g: u32, f: impl FnOnce(&Sample) -> T) -> Option<T> {
     NOW.with(|v| v.get(g as usize).map(f))

@@ -51,7 +51,7 @@ pub fn Processes(g: u32) -> View {
     let find = signal(String::new);
     rsx! {
         div { class: "toolbar",
-            input { class: "search", "data-t": "find", r#type: "search", placeholder: "Find a process: name, command, user or pid",
+            input { onkeydown: |e| aio::kit::field_key(&e), class: "search", "data-t": "find", r#type: "search", placeholder: "Find a process: name, command, user or pid",
                 value: "{find}", oninput: move |e| find.set(e.value()) }
             if INFOS.with(Vec::len) > 1 {
                 Switch { "data-t": "all-gpus", label: "All GPUs", checked: all.get(), onchange: move |on| all.set(on) }

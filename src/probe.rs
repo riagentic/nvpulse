@@ -10,10 +10,21 @@ pub trait Probe: Send {
     fn sample(&mut self, now: i64) -> Vec<Sample>;
 }
 
-/// The probe for this run: simulated in a test world, NVML elsewhere.
+/// Simulated GPUs are shown in place of real ones (asked for, or a test).
+pub static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Set (to anything) to start on the simulated GPUs.
+pub const DEMO_ENV: &str = "GPU_PULSE_DEMO";
+
+/// The simulated GPUs, and `DEMO` set.
+pub fn demo() -> Box<dyn Probe> {
+    DEMO.store(true, std::sync::atomic::Ordering::Relaxed);
+    Box::new(Sim::default())
+}
+
+/// The probe for this run: simulated in a test world or when asked for, NVML elsewhere.
 pub fn open() -> Box<dyn Probe> {
-    if aio::paths::in_sandbox() {
-        return Box::new(Sim::default());
+    if aio::paths::in_sandbox() || std::env::var_os(DEMO_ENV).is_some() {
+        return demo();
     }
     #[cfg(not(target_arch = "wasm32"))]
     return nv::open();

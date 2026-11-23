@@ -51,7 +51,8 @@ pub fn App() -> View {
             if SYSTEM.with(|s| s.error.is_some()) {
                 div { class: "nodriver",
                     EmptyState { icon: "⚠", title: "No NVIDIA GPU to show",
-                        description: SYSTEM.with(|s| s.error.clone().unwrap_or_default()) }
+                        description: SYSTEM.with(|s| s.error.clone().unwrap_or_default()),
+                        action: rsx! { button { class: "btn", "data-t": "demo", onclick: |_| crate::live::start_demo(), "Show a demo with simulated GPUs" } } }
                 }
             } else {
                 div { class: "app",
@@ -141,6 +142,9 @@ fn Side() -> View {
             div { class: if PAUSED.get() { "pulse paused" } else { "pulse" },
                 i {}
                 span { if PAUSED.get() { "Paused" } else { "Live · every {part(|p| &p.interval_ms)} ms" } }
+                if crate::live::is_demo() && !aio::paths::in_sandbox() {
+                    span { class: "chip t-warn", title: "Simulated GPUs: nothing here is real, and nothing is changed", "Demo" }
+                }
             }
         }
     }
@@ -178,6 +182,12 @@ fn GpuCard(g: u32) -> View {
             }
         }
     }
+}
+
+/// What `wh` cost at the price set ("costs 0.60 €"); none without a price.
+fn price(wh: f64) -> Option<String> {
+    let p = prefs();
+    model::cost(wh, p.price_milli, &p.currency).map(|c| format!("costs {c}"))
 }
 
 /// The page a GPU opens on: the one shown, or its overview after All GPUs.
@@ -343,6 +353,38 @@ mod tests {
         ui.click("fahrenheit");
         ui.expect_cell(&Ui, "period and unit kept", |p| p.interval_ms == 500 && p.fahrenheit);
         ui.click("close-settings");
+    }
+
+    #[test]
+    fn keys_switch_pages_but_not_while_typing() {
+        let mut ui = TestUi::new(App);
+        ui.press("tab-overview", "2");
+        assert!(ui.present("page-memory"), "2: Memory");
+        ui.press("tab-memory", "0");
+        assert!(ui.present("page-fleet"), "0: all GPUs");
+        ui.press("fleet", "7");
+        assert!(ui.present("page-tuning"), "7: Tuning");
+        ui.type_text("profile-name", "Night 2");
+        ui.press("profile-name", "3");
+        assert!(ui.present("page-tuning"), "keys typed into a box stay in it");
+        assert!(ui.value("profile-name").starts_with("Night 2"));
+    }
+
+    #[test]
+    fn profiles_save_the_current_settings_and_demo_gpus_change_nothing() {
+        let mut ui = TestUi::new(App);
+        ui.click("tab-tuning");
+        assert!(ui.present("preset-Stock") && ui.present("preset-Max"), "presets from the GPU's limits");
+        assert!(ui.disabled("save-profile"), "no name yet");
+        ui.type_text("profile-name", "Night");
+        ui.click("save-profile");
+        ui.expect_cell(&Ui, "a profile with the current power limit", |p| {
+            p.profiles.len() == 1 && p.profiles[0].name == "Night" && p.profiles[0].ops.iter().any(|o| o.starts_with("power-limit="))
+        });
+        assert!(ui.text("profiles").contains("Night"));
+        assert_eq!(ui.value("profile-name"), "", "the box clears");
+        ui.click("preset-Quiet");
+        ui.expect_cell(&Ui, "a demo GPU: nothing applied, nothing logged", |p| p.changes.is_empty());
     }
 
     #[test]

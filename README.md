@@ -53,3 +53,13 @@ Crash guard: a marker in `/var/lib/gpu-pulse/` stays while settings are applied 
 minutes after. If a boot finds it, the last boot crashed: the settings are skipped until you
 save them again, and the Tuning page says so. "Stop applying at boot" removes all four.
 
+## Demo
+
+No NVIDIA GPU here? The start screen offers a demo with two simulated GPUs, or start it with
+`GPU_PULSE_DEMO=1 gpu-pulse`. A "Demo" tag shows, and Tuning changes nothing.
+
+## Energy cost
+
+Settings → "Electricity price, a kWh" (and a currency) shows what the energy costs: since the
+driver loaded (Performance, All GPUs) and over a History range.
+

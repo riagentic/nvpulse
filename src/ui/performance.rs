@@ -16,7 +16,8 @@ pub fn Performance(g: u32) -> View {
                 sub: "P0 fastest · P8 and up resting" }
             Stat { label: "Power draw", value: at(g, |s| model::opt(s.power, model::watts)).unwrap_or_default(),
                 sub: at(g, |s| s.power_pct().map(|p| format!("{p:.0}% of the limit"))).flatten().unwrap_or_default() }
-            Stat { label: "Energy since driver load", value: at(g, |s| model::opt(s.energy, model::energy)).unwrap_or_default() }
+            Stat { label: "Energy since driver load", value: at(g, |s| model::opt(s.energy, model::energy)).unwrap_or_default(),
+                sub: at(g, |s| s.energy.and_then(|e| super::price(model::wh(e)))).flatten().unwrap_or_default() }
             Stat { label: "Graphics offset", value: at(g, |s| model::opt(s.offset[0], |o| format!("{o:+} MHz"))).unwrap_or_default() }
             Stat { label: "Memory offset", value: at(g, |s| model::opt(s.offset[1], |o| format!("{o:+} MHz"))).unwrap_or_default() }
         }

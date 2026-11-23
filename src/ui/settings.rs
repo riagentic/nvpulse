@@ -2,7 +2,7 @@
 //! keep, units, theme, the temperature alert.
 use super::SETTINGS;
 use crate::prefs::{INTERVALS, PrefsCalls as _, Ui, WINDOWS, part};
-use aio::kit::{Field, Modal, Opt, Select, Switch};
+use aio::kit::{Field, Modal, Opt, Select, Switch, Tone, toast};
 use aio::ui::prelude::*;
 
 fn window_label(s: u32) -> String {
@@ -16,6 +16,9 @@ pub fn Settings() -> View {
     let f = part(|p| &p.fahrenheit);
     let light = part(|p| &p.light);
     let alert = part(|p| &p.alert_temp);
+    let currency = part(|p| &p.currency);
+    let price = part(|p| &p.price_milli);
+    let shown_price = move || if price.get() == 0 { String::new() } else { format!("{}", price.get() as f64 / 1000.0) };
     rsx! {
         Modal { open: SETTINGS.get(), title: "Settings", onclose: move |_| SETTINGS.set(false),
             footer: rsx! { button { class: "btn primary", "data-t": "close-settings", onclick: move |_| SETTINGS.set(false), "Done" } },
@@ -36,6 +39,18 @@ pub fn Settings() -> View {
                         input { r#type: "range", "data-t": "alert", aria_label: "Alert temperature", min: "40", max: "110", step: "1", value: "{alert}",
                             oninput: move |e| _ = act!(set_alert(e.value().parse().unwrap_or(85))) }
                         b { class: "mono", {super::deg(alert.get())} }
+                    }
+                }
+                Field { label: "Electricity price, a kWh", hint: "Shows what the GPUs' energy costs. Empty: off.",
+                    div { class: "price",
+                        input { onkeydown: |e| aio::kit::field_key(&e), class: "search", "data-t": "price", aria_label: "Price a kWh", inputmode: "decimal", placeholder: "0.30",
+                            value: shown_price(),
+                            onchange: move |e| match crate::model::parse_price(&e.value()).or(e.value().trim().is_empty().then_some(0)) {
+                                Some(m) => _ = act!(set_price(m, currency.get())),
+                                None => _ = toast("A price is a number like 0.30", Tone::Error),
+                            } }
+                        input { onkeydown: |e| aio::kit::field_key(&e), class: "search", "data-t": "currency", aria_label: "Currency", placeholder: "€", maxlength: "4",
+                            value: "{currency}", onchange: move |e| _ = act!(set_price(price.get(), e.value())) }
                     }
                 }
                 Switch { "data-t": "notify", label: "Desktop notifications (alerts, GPU errors)", checked: part(|p| &p.notify).get(),

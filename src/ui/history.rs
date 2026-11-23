@@ -56,7 +56,11 @@ pub fn HistoryPage(g: u32) -> View {
                 span { class: "muted", {match rows.get() {
                     None => "Reading…".to_string(),
                     Some(Err(e)) => format!("Can't read the history: {e}"),
-                    Some(Ok(_)) => format!("{} minutes recorded", count()),
+                    Some(Ok(r)) => {
+                        let wh = archive::energy_wh(&r);
+                        let cost = super::price(wh).map(|c| format!(", {c}")).unwrap_or_default();
+                        format!("{} minutes recorded · {}{}", r.len(), crate::model::energy((wh * 3_600_000.0) as u64), cost)
+                    }
                 }} }
             }
             div { class: "actions",

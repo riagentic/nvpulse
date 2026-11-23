@@ -256,6 +256,27 @@ pub fn temp(c: u32, fahrenheit: bool) -> String {
     if fahrenheit { format!("{:.0}°F", c as f64 * 9.0 / 5.0 + 32.0) } else { format!("{c}°C") }
 }
 
+/// What `wh` watt-hours cost at `price_milli` thousandths of `currency`
+/// a kWh; none when no price is set.
+pub fn cost(wh: f64, price_milli: u32, currency: &str) -> Option<String> {
+    (price_milli > 0).then(|| {
+        let c = wh / 1000.0 * price_milli as f64 / 1000.0;
+        let n = if c > 0.0 && c < 0.005 { "< 0.01".to_string() } else { format!("{c:.2}") };
+        format!("{n} {currency}").trim_end().to_string()
+    })
+}
+
+/// Millijoules as watt-hours.
+pub fn wh(mj: u64) -> f64 {
+    mj as f64 / 3_600_000.0
+}
+
+/// A price typed as "0.30" or "0,30", as thousandths (300); none if it isn't one.
+pub fn parse_price(s: &str) -> Option<u32> {
+    let v: f64 = s.trim().replace(',', ".").parse().ok()?;
+    (v.is_finite() && (0.0..=100.0).contains(&v)).then(|| (v * 1000.0).round() as u32)
+}
+
 pub fn energy(mj: u64) -> String {
     let wh = mj as f64 / 3_600_000.0;
     if wh >= 1000.0 { format!("{:.2} kWh", wh / 1000.0) } else { format!("{wh:.1} Wh") }
@@ -511,6 +532,17 @@ pub fn path(v: &[f32], top: f32, w: f32, h: f32, area: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn energy_costs_at_the_price_set() {
+        assert_eq!(cost(2000.0, 300, "€"), Some("0.60 €".into()), "2 kWh at 0.30");
+        assert_eq!(cost(2000.0, 300, ""), Some("0.60".into()));
+        assert_eq!(cost(2000.0, 0, "€"), None, "no price: no cost");
+        assert_eq!(cost(4.0, 300, "€"), Some("< 0.01 €".into()), "a little is not nothing");
+        assert_eq!((parse_price("0,305"), parse_price(" 0.3 "), parse_price("x"), parse_price("-1")), (Some(305), Some(300), None, None));
+        assert_eq!(wh(3_600_000), 1.0);
+    }
+
     use super::*;
 
     fn sample(t: i64, gpu: u32) -> Sample {

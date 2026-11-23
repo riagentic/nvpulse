@@ -58,6 +58,9 @@ pub struct Prefs {
     pub page: String,
     pub changes: Vec<Change>,
     pub profiles: Vec<Profile>,
+    /// Electricity price a kWh, in thousandths of `currency`; 0: not set.
+    pub price_milli: u32,
+    pub currency: String,
 }
 
 impl Default for Prefs {
@@ -73,6 +76,8 @@ impl Default for Prefs {
             page: "overview".into(),
             changes: vec![],
             profiles: vec![],
+            price_milli: 0,
+            currency: String::new(),
         }
     }
 }
@@ -97,6 +102,15 @@ impl Prefs {
 
     pub fn set_light(&mut self, on: bool) {
         self.light = on;
+    }
+
+    /// The electricity price: `milli` thousandths of `currency` a kWh (0: none).
+    pub fn set_price(&mut self, milli: u32, currency: String) -> aio::Result {
+        ensure!(milli <= 100_000, "a price must be at most 100 a kWh");
+        let currency = currency.trim().to_string();
+        ensure!(currency.chars().count() <= 4, "a currency is at most 4 characters, like € or USD");
+        (self.price_milli, self.currency) = (milli, currency);
+        Ok(())
     }
 
     pub fn set_notify(&mut self, on: bool) {
@@ -176,6 +190,9 @@ mod tests {
         p.show(1, "memory".into()).unwrap();
         assert_eq!((p.state().gpu, p.state().page.as_str()), (1, "memory"));
         assert_eq!(p.state().interval_ms, 500, "a refusal changed nothing");
+        p.set_price(305, " € ".into()).unwrap();
+        assert_eq!((p.state().price_milli, p.state().currency.as_str()), (305, "€"));
+        assert!(p.set_price(1, "dollars".into()).is_err());
     }
 
     #[test]

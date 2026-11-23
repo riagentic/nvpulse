@@ -91,6 +91,11 @@ impl Rollup {
     }
 }
 
+/// The energy the rows add up to, Wh (a row: its average power for a minute).
+pub fn energy_wh(rows: &[Row]) -> f64 {
+    rows.iter().map(|r| r.v[4]).filter(|w| w.is_finite()).sum::<f64>() / 60.0
+}
+
 /// Rows as CSV: a header, then a line per row, times in UTC (RFC 3339).
 pub fn csv(rows: &[Row]) -> String {
     let mut out = format!("gpu,time,{}\n", COLS.join(","));
@@ -217,6 +222,7 @@ mod tests {
         let back = to_sample(&row);
         assert_eq!((back.util_gpu, back.temp, back.power, back.fan_avg()), (Some(20), Some(50), Some(10_000), Some(30)));
         assert_eq!(history(&[row.clone(), row.clone()]).len(), 2);
+        assert_eq!(energy_wh(&[row.clone(), row.clone()]), 20.0 / 60.0, "two minutes at 10 W");
         let text = csv(&[row]);
         assert_eq!(text.lines().next(), Some("gpu,time,gpu_util,sm_activity,vram_gib,temp_c,power_w,clock_mhz,fan_pct,mem_ctl_util"));
         assert_eq!(text.lines().nth(1), Some("GPU-a,1970-01-01T00:00:00+00:00,20.00,,1.50,50.00,10.00,2100.00,30.00,4.00"));

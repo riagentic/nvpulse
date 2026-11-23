@@ -53,7 +53,8 @@ pub fn Fleet() -> View {
                     sub: format!("limit {}", model::watts(sum(|s| s.power_enforced.or(s.power_limit).unwrap_or(0) as u64) as u32)) }
                 Stat { label: "VRAM, all GPUs", value: model::bytes(sum(|s| s.mem_used + s.mem_reserved)),
                     sub: format!("of {}", model::bytes(sum(Sample::mem_total))) }
-                Stat { label: "Energy since driver load", value: model::energy(sum(|s| s.energy.unwrap_or(0))) }
+                Stat { label: "Energy since driver load", value: model::energy(sum(|s| s.energy.unwrap_or(0))),
+                    sub: super::price(model::wh(sum(|s| s.energy.unwrap_or(0)))).unwrap_or_default() }
                 Stat { label: "Processes", value: sum(|s| s.procs.len() as u64).to_string() }
             }
             section { class: "panel",

@@ -16,11 +16,13 @@ fn main() -> std::io::Result<()> {
     let Start::Run(dirs) = aio_shell::start(&cfg, aio::app_version!())? else { return Ok(()) };
     _ = app::SOURCE.set(aio::Source::for_app(&cfg, &dirs)?);
     // Closing hides to the tray: alerts and the error watch keep running.
-    let tray = aio_shell::desktop::Tray {
+    // A tray needs a desktop to sit on: with no display (headless) GTK would abort.
+    let desktop = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|d| !d.is_empty()));
+    let tray = desktop.then_some(aio_shell::desktop::Tray {
         tooltip: Some("GPU Pulse"),
         close_to_tray: true,
         menu: MENU,
-    };
-    let window = aio_shell::Window { width: 1440, height: 920, tray: Some(tray), ..aio_shell::Window::of(&cfg) };
+    });
+    let window = aio_shell::Window { width: 1440, height: 920, tray, ..aio_shell::Window::of(&cfg) };
     aio_shell::run(app::App, window, &dirs)
 }

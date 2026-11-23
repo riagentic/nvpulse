@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 
 [package]
-name = "nvidia"
+name = "gpu-pulse"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true

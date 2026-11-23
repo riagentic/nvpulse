@@ -1,17 +1,17 @@
-# The launcher alone: the app is the `nvidia` library, so `ax dev` can
+# The launcher alone: the app is the `gpu-pulse` library, so `ax dev` can
 # hot-patch all of it (a patch recompiles library packages, not a binary's own).
 [package]
-name = "nvidia-app"
+name = "gpu-pulse-app"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "nvidia"
+name = "gpu-pulse"
 path = "src/main.rs"
 
 [dependencies]
-app = { package = "nvidia", path = ".." }
+app = { package = "gpu-pulse", path = ".." }
 aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.4.1" }
 # No updater until aio.toml has an `[updates] url`: then ax's builds turn
 # on aio-rs-shell's `updates` themselves.

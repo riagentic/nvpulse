@@ -69,7 +69,10 @@ pub fn Tuning(g: u32) -> View {
     let ghi = signal(move || gmax.to_string());
     let mlo = signal(move || mmin.to_string());
     let mhi = signal(move || mmax.to_string());
-    let mode = signal(|| "0".to_string());
+    let mode = signal(move || {
+        let now = at(g, |s| s.compute_mode).flatten().unwrap_or("Default");
+        [0u32, 2, 3].into_iter().find(|m| compute_mode_name(*m) == now).unwrap_or(0).to_string()
+    });
     let (fmin, fmax) = gpu.fan_range.unwrap_or((0, 100));
     let fan = signal(move || at(g, |s| s.fan_avg().unwrap_or(fmin)).unwrap_or(fmin).max(fmin));
     let goff = signal(|| at(g, |s| s.offset[0].unwrap_or(0)).unwrap_or(0).to_string());

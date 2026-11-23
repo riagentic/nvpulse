@@ -27,7 +27,7 @@ Keys: `1`–`7` pages · `[` `]` GPU · `Space` pause · `,` settings.
 
 ## Develop
 
-    ax dev nvidia      # run, hot-patched
-    ax test nvidia     # tests (simulated GPUs)
+    ax dev gpu-pulse      # run, hot-patched
+    ax test gpu-pulse     # tests (simulated GPUs)
     ax lint            # checks + clippy
-    ax build nvidia    # installable app in dist/
+    ax build gpu-pulse    # installable app in dist/

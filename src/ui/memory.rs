@@ -11,6 +11,8 @@ const PALETTE: [&str; 8] = ["--c1", "--c2", "--c3", "--c4", "--c6", "--c7", "--c
 #[derive(Clone, Debug, PartialEq)]
 struct Slice {
     key: String,
+    /// The owning process; none for the driver's, unattributed and free parts.
+    pid: Option<u32>,
     label: String,
     sub: String,
     bytes: u64,
@@ -27,6 +29,7 @@ fn slices(s: &Sample) -> Vec<Slice> {
         .enumerate()
         .map(|(i, p)| Slice {
             key: p.pid.to_string(),
+            pid: Some(p.pid),
             label: p.name.clone(),
             sub: format!("pid {} · {} · {}", p.pid, p.kind, p.user),
             bytes: p.mem.unwrap_or(0),
@@ -35,6 +38,7 @@ fn slices(s: &Sample) -> Vec<Slice> {
         .collect();
     out.push(Slice {
         key: "other".into(),
+        pid: None,
         label: "Not attributed".into(),
         sub: "driver contexts, other containers, processes NVML can't name".into(),
         bytes: s.mem_other(),
@@ -42,12 +46,13 @@ fn slices(s: &Sample) -> Vec<Slice> {
     });
     out.push(Slice {
         key: "reserved".into(),
+        pid: None,
         label: "Reserved".into(),
         sub: "set aside by the driver and firmware".into(),
         bytes: s.mem_reserved,
         color: "--c-reserved",
     });
-    out.push(Slice { key: "free".into(), label: "Free".into(), sub: String::new(), bytes: s.mem_free, color: "--c-free" });
+    out.push(Slice { key: "free".into(), pid: None, label: "Free".into(), sub: String::new(), bytes: s.mem_free, color: "--c-free" });
     out
 }
 
@@ -116,7 +121,7 @@ pub fn Memory(g: u32) -> View {
         }
         Panel { title: "VRAM by process",
             div { class: "rows",
-                for sl in parts.get().into_iter().filter(|s| s.key.chars().all(|c| c.is_ascii_digit())) {
+                for sl in parts.get().into_iter().filter(|s| s.pid.is_some()) {
                     Meter { key: "{sl.key}", label: format!("{} · {}", sl.label, sl.sub),
                         value: pct(sl.bytes, total()), text: model::bytes(sl.bytes), tone: tone(pct(sl.bytes, total()), 50.0, 80.0) }
                 }

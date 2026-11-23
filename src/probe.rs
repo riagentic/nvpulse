@@ -158,6 +158,8 @@ mod nv {
         count: u32,
         /// Per GPU: the newest process-utilization timestamp seen (µs).
         seen: Vec<u64>,
+        /// Per GPU: what never changes while the driver runs (fan count, ECC).
+        fixed: Vec<(u32, bool)>,
         passwd: String,
     }
 
@@ -165,7 +167,14 @@ mod nv {
         fn new(nvml: Nvml) -> Self {
             let count = nvml.device_count().unwrap_or(0);
             let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
-            Self { nvml, count, seen: vec![0; count as usize], passwd }
+            let fixed = (0..count)
+                .map(|i| {
+                    nvml.device_by_index(i).map_or((0, false), |d| {
+                        (d.num_fans().unwrap_or(0), d.is_ecc_enabled().is_ok_and(|e| e.currently_enabled))
+                    })
+                })
+                .collect();
+            Self { nvml, count, seen: vec![0; count as usize], fixed, passwd }
         }
 
         fn dev(&self, i: u32) -> Option<Device<'_>> {
@@ -194,15 +203,31 @@ mod nv {
             (0..self.count).filter_map(|i| Some(info(&self.nvml, i, &self.dev(i)?))).collect()
         }
 
+        /// Every GPU at once, each on its own thread: a PCIe read alone
+        /// waits 20 ms on the driver, so one after another adds up.
         fn sample(&mut self, now: i64) -> Vec<Sample> {
-            let mut out = Vec::with_capacity(self.count as usize);
-            for i in 0..self.count {
-                let Some(d) = self.dev(i) else { continue };
-                let mut x = sample(&d, now);
-                let (procs, seen) = procs(&d, self.seen[i as usize], &self.passwd);
-                self.seen[i as usize] = seen;
-                x.procs = procs;
-                out.push(x);
+            let this = &*self;
+            let read: Vec<Option<(Sample, u64)>> = std::thread::scope(|sc| {
+                let jobs: Vec<_> = (0..this.count)
+                    .map(|i| {
+                        sc.spawn(move || {
+                            let d = this.dev(i)?;
+                            let (fans, ecc) = this.fixed[i as usize];
+                            let mut x = sample(&d, now, fans, ecc);
+                            let (procs, seen) = procs(&d, this.seen[i as usize], &this.passwd);
+                            x.procs = procs;
+                            Some((x, seen))
+                        })
+                    })
+                    .collect();
+                jobs.into_iter().map(|j| j.join().ok().flatten()).collect()
+            });
+            let mut out = Vec::with_capacity(read.len());
+            for (i, r) in read.into_iter().enumerate() {
+                if let Some((x, seen)) = r {
+                    self.seen[i] = seen;
+                    out.push(x);
+                }
             }
             out
         }
@@ -279,12 +304,16 @@ fn info(nvml: &Nvml, index: u32, d: &Device) -> Info {
         }
     }
 
-    fn sample(d: &Device, now: i64) -> Sample {
+    fn sample(d: &Device, now: i64, fans: u32, ecc_on: bool) -> Sample {
+        // TX and RX each wait 20 ms on the driver: read them side by side.
+        let (pcie_tx, pcie_rx) = std::thread::scope(|sc| {
+            let tx = sc.spawn(|| d.pcie_throughput(PcieUtilCounter::Send).ok());
+            let rx = d.pcie_throughput(PcieUtilCounter::Receive).ok();
+            (tx.join().ok().flatten(), rx)
+        });
         let util = d.utilization_rates().ok();
         let mem = d.memory_info().ok();
         let enc = d.encoder_stats().ok();
-        let fans = d.num_fans().unwrap_or(0);
-        let ecc_on = d.is_ecc_enabled().is_ok_and(|e| e.currently_enabled);
         Sample {
             t: now,
             util_gpu: util.as_ref().map(|u| u.gpu),
@@ -307,8 +336,8 @@ fn info(nvml: &Nvml, index: u32, d: &Device) -> Info {
             offset: [d.gpc_clock_vf_offset().ok(), d.mem_clock_vf_offset().ok()],
             pstate: d.performance_state().ok().map(|p| p.as_c()),
             throttle: d.current_throttle_reasons().ok().map(|r| r.bits()),
-            pcie_tx: d.pcie_throughput(PcieUtilCounter::Send).ok(),
-            pcie_rx: d.pcie_throughput(PcieUtilCounter::Receive).ok(),
+            pcie_tx,
+            pcie_rx,
             pcie_gen: d.current_pcie_link_gen().ok(),
             pcie_width: d.current_pcie_link_width().ok(),
             pcie_replays: d.pcie_replay_counter().ok(),
@@ -366,8 +395,10 @@ fn info(nvml: &Nvml, index: u32, d: &Device) -> Info {
                 (p.sm, p.mem_util, p.enc, p.dec) = (Some(0), Some(0), Some(0), Some(0));
             }
         }
-        // The newest sample per pid since the last read.
-        for u in utils.unwrap_or_default() {
+        // The newest sample per pid since the last read (NVML's order is its own).
+        let mut utils = utils.unwrap_or_default();
+        utils.sort_by_key(|u| u.timestamp);
+        for u in utils {
             newest = newest.max(u.timestamp);
             if let Some(p) = by.get_mut(&u.pid) {
                 p.sm = Some(u.sm_util);

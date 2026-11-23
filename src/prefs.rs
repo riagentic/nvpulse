@@ -13,6 +13,8 @@ pub const PAGES: &[(&str, &str)] = &[
     ("tuning", "Tuning"),
     ("events", "Events"),
 ];
+/// The page with every GPU side by side.
+pub const FLEET: &str = "fleet";
 pub const INTERVALS: &[u32] = &[250, 500, 1000, 2000, 5000];
 pub const WINDOWS: &[u32] = &[60, 300, 900, 1800, 3600];
 
@@ -96,7 +98,7 @@ impl Prefs {
 
     /// Show `page` of GPU `gpu`.
     pub fn show(&mut self, gpu: u32, page: String) -> aio::Result {
-        if !PAGES.iter().any(|p| p.0 == page) {
+        if page != FLEET && !PAGES.iter().any(|p| p.0 == page) {
             reject!("no page {page}");
         }
         (self.gpu, self.page) = (gpu, page);

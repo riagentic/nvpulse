@@ -106,10 +106,12 @@ pub struct Line {
     pub m: M,
     pub label: &'static str,
     pub color: &'static str,
+    /// Another GPU than the chart's (a chart comparing GPUs).
+    pub gpu: Option<u32>,
 }
 
 pub const fn line(m: M, label: &'static str, color: &'static str) -> Line {
-    Line { m, label, color }
+    Line { m, label, color, gpu: None }
 }
 
 const W: f32 = 1000.0;
@@ -142,9 +144,9 @@ pub fn Chart(
     let ls = lines.clone();
     let scale = memo(move || {
         top.unwrap_or_else(|| {
-            let peak = hist(g, |h| ls.iter().filter_map(|l| stats(h.col(l.m)).map(|s| s.2)).fold(0.0, f32::max));
+            let peak = ls.iter().filter_map(|l| hist(l.gpu.unwrap_or(g), |h| stats(h.col(l.m)).map(|s| s.2)).flatten()).fold(0.0, f32::max);
             let mark = marks.with(|m| m.iter().map(|m| m.0).fold(0.0, f32::max));
-            nice_max(peak.unwrap_or(0.0).max(mark))
+            nice_max(peak.max(mark))
         })
     });
     let n = memo(move || hist(g, |h| h.len()).unwrap_or(0));
@@ -167,8 +169,8 @@ pub fn Chart(
                         div { key: "{l.label}", class: "lg", style: "--c: var({l.color})",
                             i {}
                             span { "{l.label}" }
-                            b { {hist(g, |h| last(h.col(l.m)).map(|v| fmt(v, digits, unit))).flatten().unwrap_or("—".into())} }
-                            small { {hist(g, |h| stats(h.col(l.m)).map(|(lo, av, hi)| format!("{} · {} · {}", fmt(lo, digits, ""), fmt(av, digits, ""), fmt(hi, digits, "")))).flatten().unwrap_or_default()} }
+                            b { {hist(l.gpu.unwrap_or(g), |h| last(h.col(l.m)).map(|v| fmt(v, digits, unit))).flatten().unwrap_or("—".into())} }
+                            small { {hist(l.gpu.unwrap_or(g), |h| stats(h.col(l.m)).map(|(lo, av, hi)| format!("{} · {} · {}", fmt(lo, digits, ""), fmt(av, digits, ""), fmt(hi, digits, "")))).flatten().unwrap_or_default()} }
                         }
                     }
                 }
@@ -187,9 +189,9 @@ pub fn Chart(
                         for (i, l) in lines.clone().into_iter().enumerate() {
                             g { key: "{l.label}", style: "--c: var({l.color})",
                                 if i == 0 {
-                                    path { class: "area", d: {hist(g, |h| path(h.col(l.m), scale.get(), W, H, true)).unwrap_or_default()} }
+                                    path { class: "area", d: {hist(l.gpu.unwrap_or(g), |h| path(h.col(l.m), scale.get(), W, H, true)).unwrap_or_default()} }
                                 }
-                                path { class: "stroke", d: {hist(g, |h| path(h.col(l.m), scale.get(), W, H, false)).unwrap_or_default()} }
+                                path { class: "stroke", d: {hist(l.gpu.unwrap_or(g), |h| path(h.col(l.m), scale.get(), W, H, false)).unwrap_or_default()} }
                             }
                         }
                         for (k, (v, label)) in marks.get().into_iter().enumerate() {
@@ -210,7 +212,7 @@ pub fn Chart(
                                     div { key: "{l.label}", style: "--c: var({l.color})",
                                         i {}
                                         span { "{l.label}" }
-                                        b { {at.get().and_then(|i| hist(g, |h| h.col(l.m).get(i).copied()).flatten()).filter(|v| v.is_finite()).map(|v| fmt(v, digits, unit)).unwrap_or("—".into())} }
+                                        b { {at.get().and_then(|i| hist(l.gpu.unwrap_or(g), |h| h.col(l.m).get(i).copied()).flatten()).filter(|v| v.is_finite()).map(|v| fmt(v, digits, unit)).unwrap_or("—".into())} }
                                     }
                                 }
                             }

@@ -44,7 +44,7 @@ pub fn Settings() -> View {
                 Switch { "data-t": "light", label: "Light theme", checked: light.get(), onchange: move |on| _ = act!(set_light(on)) }
                 div { class: "keys-help",
                     h4 { "Keys" }
-                    p { kbd { "1" } "–" kbd { "8" } " pages · " kbd { "[" } " " kbd { "]" } " previous / next GPU · " kbd { "Space" } " pause · " kbd { "," } " settings" }
+                    p { kbd { "1" } "–" kbd { "8" } " pages · " kbd { "0" } " all GPUs · " kbd { "[" } " " kbd { "]" } " previous / next GPU · " kbd { "Space" } " pause · " kbd { "," } " settings" }
                 }
             }
         }

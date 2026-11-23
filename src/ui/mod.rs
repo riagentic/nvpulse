@@ -1,5 +1,6 @@
 //! The window: GPUs on the left, the chosen GPU's page on the right.
 mod events;
+mod fleet;
 mod hardware;
 mod memory;
 mod overview;
@@ -12,7 +13,7 @@ pub mod widgets;
 
 use crate::live::{INFOS, NOW, PAUSED, SYSTEM, at, info, use_sampler};
 use crate::model::{self, Sev, pct, throttle_reasons, throttle_worst};
-use crate::prefs::{PAGES, PrefsCalls as _, Ui, part, prefs, use_live};
+use crate::prefs::{FLEET, PAGES, PrefsCalls as _, Ui, part, prefs, use_live};
 use aio::kit::{EmptyState, GlobalKeys, ToastHost, use_global_key};
 use aio::ui::prelude::*;
 use widgets::tone;
@@ -56,7 +57,13 @@ pub fn App() -> View {
                     Side {}
                     main { class: "main",
                         for (g, page) in [(shown(), part(|p| &p.page).get())] {
-                            Page { key: "{g}-{page}", g, page }
+                            div { key: "{g}-{page}", class: "host",
+                                if page == FLEET {
+                                    fleet::Fleet {}
+                                } else {
+                                    Page { g, page: page.clone() }
+                                }
+                            }
                         }
                     }
                 }
@@ -78,11 +85,12 @@ fn Keys() -> View {
     use_global_key("6", go(5));
     use_global_key("7", go(6));
     use_global_key("8", go(7));
+    use_global_key("0", |_| _ = act!(show(shown(), FLEET.to_string())));
     let step = |d: i64| {
         let n = INFOS.with(Vec::len) as i64;
         if n > 0 {
             let g = (shown() as i64 + d).rem_euclid(n) as u32;
-            _ = act!(show(g, prefs().page.clone()));
+            _ = act!(show(g, gpu_page()));
         }
     };
     use_global_key("]", move |_| step(1));
@@ -102,6 +110,12 @@ fn Side() -> View {
                     path { d: "M8 19h4l2-7 4 12 2-5h4" }
                 }
                 div { b { "GPU Pulse" } small { "NVIDIA on Linux" } }
+            }
+            if INFOS.with(Vec::len) > 1 {
+                button { class: if part(|p| &p.page).get() == FLEET { "fleet-btn on" } else { "fleet-btn" }, "data-t": "fleet",
+                    title: "Every GPU side by side (0)",
+                    onclick: move |_| _ = act!(show(shown(), FLEET.to_string())),
+                    "▦ All GPUs" }
             }
             nav { class: "gpus", "aria-label": "GPUs",
                 for i in INFOS.with(|v| v.iter().map(|g| g.index).collect::<Vec<_>>()) {
@@ -136,8 +150,8 @@ fn GpuCard(g: u32) -> View {
     let util = move || at(g, |s| s.util_gpu.unwrap_or(0) as f64).unwrap_or(0.0);
     let vram = move || at(g, |s| s.mem_pct()).unwrap_or(0.0);
     rsx! {
-        button { class: if shown() == g { "gpu-card on" } else { "gpu-card" }, "data-t": "gpu-{g}",
-            onclick: move |_| _ = act!(show(g, prefs().page.clone())),
+        button { class: if shown() == g && part(|p| &p.page).get() != FLEET { "gpu-card on" } else { "gpu-card" }, "data-t": "gpu-{g}",
+            onclick: move |_| _ = act!(show(g, gpu_page())),
             div { class: "gc-head",
                 span { class: "gc-idx", "{g}" }
                 b { {info(g, |i| i.name.replace("NVIDIA ", "")).unwrap_or_default()} }
@@ -162,6 +176,12 @@ fn GpuCard(g: u32) -> View {
             }
         }
     }
+}
+
+/// The page a GPU opens on: the one shown, or its overview after All GPUs.
+fn gpu_page() -> String {
+    let page = prefs().page.clone();
+    if page == FLEET { "overview".into() } else { page }
 }
 
 /// A temperature's tone against the GPU's slowdown point and the alert.
@@ -294,6 +314,10 @@ mod tests {
             ui.click(&format!("tab-{id}"));
             assert!(ui.present(&format!("page-{id}")), "{id} opens");
         }
+        ui.click("fleet");
+        assert!(ui.present("page-fleet") && ui.text("fleet-table").contains("Simulated GPU 1"), "both GPUs side by side");
+        ui.click("gpu-0");
+        assert!(ui.present("page-overview"), "a GPU opens on its overview after All GPUs");
         ui.click("gpu-1");
         ui.click("tab-memory");
         assert!(ui.text("stat-Processes").contains('1'), "GPU 1 runs one process");

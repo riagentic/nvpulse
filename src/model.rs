@@ -121,6 +121,10 @@ pub struct Sample {
     pub enc_fps: Option<u32>,
     pub enc_latency: Option<u32>,
     pub ecc_errors: Option<u64>,
+    /// GPM deep counters, % (see `GPM`): what the SMs and memory really do.
+    pub gpm: [Option<f32>; GPM.len()],
+    /// Time the clocks were held back, ns since the driver loaded, by reason (see `HELD`).
+    pub held: [Option<u64>; HELD.len()],
     pub procs: Vec<Proc>,
 }
 
@@ -148,6 +152,29 @@ impl Sample {
         self.mem_used.saturating_sub(listed)
     }
 }
+
+/// The GPM counters kept: name and what it means.
+pub const GPM: [(&str, &str); 9] = [
+    ("Graphics engine", "time the graphics or compute engine had work"),
+    ("SM activity", "share of the SMs busy, averaged over time: the real load"),
+    ("SM occupancy", "warps resident on the SMs against the most they hold"),
+    ("Tensor cores", "time the SMs ran any tensor-core instruction"),
+    ("Memory bandwidth", "share of the VRAM bandwidth in use"),
+    ("FP32", "time the SMs ran single-precision math"),
+    ("FP16", "time the SMs ran half-precision math"),
+    ("FP64", "time the SMs ran double-precision math"),
+    ("Integer", "time the SMs ran integer math"),
+];
+
+/// NVML's performance policies whose held-back time it counts: name, meaning.
+pub const HELD: [(&str, &str); 6] = [
+    ("Power", "held under the power limit"),
+    ("Thermal", "held back by temperature"),
+    ("Sync boost", "held with other GPUs of a sync-boost group"),
+    ("Board limit", "held by the board's own limits"),
+    ("Low utilization", "kept low because there was little work"),
+    ("Reliability", "held by the board's reliability limits"),
+];
 
 pub fn pct(part: u64, whole: u64) -> f64 {
     if whole == 0 { 0.0 } else { part as f64 * 100.0 / whole as f64 }
@@ -305,9 +332,20 @@ pub enum M {
     ClkVideo,
     Tx,
     Rx,
+    SmActive,
+    SmOcc,
+    Tensor,
+    Dram,
+    /// Held-back seconds since the driver loaded, by `HELD` reason.
+    HeldPower,
+    HeldThermal,
+    HeldSync,
+    HeldBoard,
+    HeldLow,
+    HeldRel,
 }
 
-pub const METRICS: usize = 15;
+pub const METRICS: usize = 25;
 
 impl M {
     /// The value this metric takes in `s`; NaN where the GPU can't tell.
@@ -329,8 +367,57 @@ impl M {
             M::ClkVideo => f(s.clk[3]),
             M::Tx => s.pcie_tx.map_or(f32::NAN, |k| k as f32 / 1000.0),
             M::Rx => s.pcie_rx.map_or(f32::NAN, |k| k as f32 / 1000.0),
+            M::SmActive => s.gpm[1].unwrap_or(f32::NAN),
+            M::SmOcc => s.gpm[2].unwrap_or(f32::NAN),
+            M::Tensor => s.gpm[3].unwrap_or(f32::NAN),
+            M::Dram => s.gpm[4].unwrap_or(f32::NAN),
+            M::HeldPower | M::HeldThermal | M::HeldSync | M::HeldBoard | M::HeldLow | M::HeldRel => {
+                let i = self as usize - M::HeldPower as usize;
+                s.held[i].map_or(f32::NAN, |ns| (ns as f64 / 1e9) as f32)
+            }
         }
     }
+
+    pub const ALL: [M; METRICS] = [
+        M::Gpu,
+        M::MemCtl,
+        M::Enc,
+        M::Dec,
+        M::Vram,
+        M::Temp,
+        M::Fan,
+        M::Power,
+        M::Limit,
+        M::ClkGfx,
+        M::ClkMem,
+        M::ClkSm,
+        M::ClkVideo,
+        M::Tx,
+        M::Rx,
+        M::SmActive,
+        M::SmOcc,
+        M::Tensor,
+        M::Dram,
+        M::HeldPower,
+        M::HeldThermal,
+        M::HeldSync,
+        M::HeldBoard,
+        M::HeldLow,
+        M::HeldRel,
+    ];
+
+    /// The held-back metric of `HELD` reason `i`.
+    pub fn held(i: usize) -> M {
+        M::ALL[M::HeldPower as usize + i]
+    }
+}
+
+/// The share of the time from the first to the last finite point that a
+/// cumulative seconds counter grew: how much of the window it covers, %.
+pub fn share_of_window(t: &[i64], secs: &[f32]) -> Option<f64> {
+    let pts: Vec<(i64, f32)> = t.iter().copied().zip(secs.iter().copied()).filter(|p| p.1.is_finite()).collect();
+    let ((t0, a), (t1, b)) = (*pts.first()?, *pts.last()?);
+    (t1 > t0).then(|| ((b - a).max(0.0) as f64 * 1000.0 / (t1 - t0) as f64 * 100.0).min(100.0))
 }
 
 /// A GPU's recent samples as columns: one `Vec<f32>` per metric, plus times.
@@ -343,12 +430,11 @@ pub struct History {
 impl History {
     /// Add `s`, keeping at most `keep` samples.
     pub fn push(&mut self, s: &Sample, keep: usize) {
-        use M::*;
         if self.cols.len() != METRICS {
             self.cols = vec![Vec::new(); METRICS];
         }
         self.t.push(s.t);
-        for m in [Gpu, MemCtl, Enc, Dec, Vram, Temp, Fan, Power, Limit, ClkGfx, ClkMem, ClkSm, ClkVideo, Tx, Rx] {
+        for m in M::ALL {
             self.cols[m as usize].push(m.of(s));
         }
         let over = self.t.len().saturating_sub(keep.max(2));
@@ -495,6 +581,20 @@ mod tests {
         assert!(h.col(M::Temp).iter().all(|x| x.is_nan()), "no temperature read");
         assert_eq!(stats(h.col(M::Gpu)), Some((60.0, 75.0, 90.0)));
         assert_eq!(stats(h.col(M::Temp)), None);
+    }
+
+    #[test]
+    fn metrics_are_listed_in_their_own_order() {
+        assert!(M::ALL.iter().enumerate().all(|(i, m)| *m as usize == i), "ALL[i] is metric i");
+        assert_eq!(M::held(1), M::HeldThermal);
+    }
+
+    #[test]
+    fn held_time_is_a_share_of_the_window() {
+        // 10 s window; the counter grew 2.5 s: held 25 % of the time.
+        assert_eq!(share_of_window(&[0, 5_000, 10_000], &[100.0, 101.0, 102.5]), Some(25.0));
+        assert_eq!(share_of_window(&[0, 10_000], &[f32::NAN, 1.0]), None, "one point is no window");
+        assert_eq!(share_of_window(&[0, 1_000], &[0.0, 9.0]), Some(100.0), "never above all of it");
     }
 
     #[test]

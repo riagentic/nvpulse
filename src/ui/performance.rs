@@ -2,8 +2,8 @@
 //! the PCIe link and the video engines.
 use super::share;
 use super::widgets::{Chart, Kv, Meter, Panel, Stat, line, tone};
-use crate::live::{at, info};
-use crate::model::{self, M, Sev, THROTTLE};
+use crate::live::{at, hist, info};
+use crate::model::{self, GPM, HELD, M, Sev, THROTTLE};
 use aio::ui::prelude::*;
 
 const CLOCK_NAMES: [&str; 4] = ["Graphics", "SM", "Memory", "Video"];
@@ -46,6 +46,42 @@ pub fn Performance(g: u32) -> View {
                     }
                 }
             }
+        }
+        if at(g, |s| s.gpm.iter().any(Option::is_some)).unwrap_or(false) {
+            div { class: "cols",
+                Panel { title: "Inside the GPU (GPM counters)",
+                    div { class: "rows",
+                        for (i, (name, what)) in GPM.into_iter().enumerate() {
+                            Meter { key: "{name}", label: format!("{name} · {what}"),
+                                value: at(g, |s| s.gpm[i].unwrap_or(0.0) as f64).unwrap_or(0.0),
+                                text: at(g, |s| model::opt(s.gpm[i], |v| format!("{v:.1}%"))).unwrap_or_default(),
+                                tone: "info" }
+                        }
+                    }
+                    p { class: "note", "GPU load above only says the GPU had some work; SM activity and occupancy say how much of the chip it used." }
+                }
+                Chart { g, title: "Inside the GPU", unit: "%", top: Some(100.0f32), digits: 1, height: 260,
+                    lines: vec![line(M::SmActive, "SM activity", "--c1"), line(M::SmOcc, "SM occupancy", "--c6"),
+                        line(M::Tensor, "Tensor cores", "--c3"), line(M::Dram, "Memory bandwidth", "--c2")] }
+            }
+        }
+        Panel { title: "Time held back",
+            div { class: "table-wrap",
+                table { class: "procs", "data-t": "held",
+                    thead { tr { th { "Reason" } th { "Since the driver loaded" } th { class: "num", "Share of the chart's window" } } }
+                    tbody {
+                        for (i, (name, what)) in HELD.into_iter().enumerate() {
+                            tr { key: "{name}",
+                                td { b { "{name}" } " " span { class: "muted", "{what}" } }
+                                td { class: "mono", {at(g, |s| model::opt(s.held[i], |ns| model::ago((ns / 1_000_000_000) as i64))).unwrap_or_default()} }
+                                td { class: "num",
+                                    {hist(g, |h| model::share_of_window(&h.t, h.col(M::held(i)))).flatten().map_or("—".into(), |p| format!("{p:.1}%"))} }
+                            }
+                        }
+                    }
+                }
+            }
+            p { class: "note", "How long the driver kept the clocks below what they could reach, and why. A growing power or thermal share under load means the GPU could run faster with more power or cooling." }
         }
         div { class: "charts",
             Chart { g, title: "Graphics & SM clocks", unit: " MHz",

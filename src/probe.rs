@@ -97,6 +97,8 @@ impl Probe for Sim {
                     pcie_width: Some(16),
                     persistence: Some(false),
                     compute_mode: Some("Default"),
+                    gpm: [Some(util as f32), Some(util as f32 * 0.8), Some(util as f32 * 0.5), Some(util as f32 * 0.3), Some(util as f32 * 0.4), Some(util as f32 * 0.6), Some(0.0), Some(0.0), Some(1.0)],
+                    held: [Some(self.tick as u64 * 100_000_000), Some(0), Some(0), Some(0), Some(self.tick as u64 * 500_000_000), Some(0)],
                     procs: vec![Proc {
                         pid: 1000 + i,
                         name: if i == 0 { "Xorg".into() } else { "python3".into() },
@@ -133,7 +135,8 @@ pub(crate) mod nv {
         // The runtime library (.so.1) first: the bare .so ships only with dev packages.
         let lib = std::ffi::OsStr::new("libnvidia-ml.so.1");
         match Nvml::builder().lib_path(lib).init().or_else(|_| Nvml::init()) {
-            Ok(nvml) => Box::new(Nv::new(nvml)),
+            // Kept for the process's life: GPM samples borrow it from one tick to the next.
+            Ok(nvml) => Box::new(Nv::new(Box::leak(Box::new(nvml)))),
             Err(e) => Box::new(Missing(format!("NVML could not start: {e}. Is the NVIDIA driver installed and loaded?"))),
         }
     }
@@ -153,31 +156,40 @@ pub(crate) mod nv {
         }
     }
 
+    /// A GPM sample and when it was taken.
+    type Gpm = (std::time::Instant, nvml_wrapper::GpmSample<'static>);
+
     struct Nv {
-        nvml: Nvml,
+        nvml: &'static Nvml,
+        /// Per GPU: the GPM sample counters are measured from, and the last counters.
+        gpm_prev: Vec<Option<Gpm>>,
+        gpm_last: Vec<[Option<f32>; crate::model::GPM.len()]>,
         count: u32,
         /// Per GPU: the newest process-utilization timestamp seen (µs).
         seen: Vec<u64>,
-        /// Per GPU: what never changes while the driver runs (fan count, ECC).
-        fixed: Vec<(u32, bool)>,
+        /// Per GPU: what never changes while the driver runs (fan count, ECC, GPM).
+        fixed: Vec<(u32, bool, bool)>,
         passwd: String,
     }
 
     impl Nv {
-        fn new(nvml: Nvml) -> Self {
+        fn new(nvml: &'static Nvml) -> Self {
             let count = nvml.device_count().unwrap_or(0);
             let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
             let fixed = (0..count)
                 .map(|i| {
-                    nvml.device_by_index(i).map_or((0, false), |d| {
-                        (d.num_fans().unwrap_or(0), d.is_ecc_enabled().is_ok_and(|e| e.currently_enabled))
+                    nvml.device_by_index(i).map_or((0, false, false), |d| {
+                        let ecc = d.is_ecc_enabled().is_ok_and(|e| e.currently_enabled);
+                        (d.num_fans().unwrap_or(0), ecc, d.gpm_support().unwrap_or(false))
                     })
                 })
                 .collect();
-            Self { nvml, count, seen: vec![0; count as usize], fixed, passwd }
+            let gpm_prev = (0..count).map(|_| None).collect();
+            let gpm_last = vec![Default::default(); count as usize];
+            Self { nvml, gpm_prev, gpm_last, count, seen: vec![0; count as usize], fixed, passwd }
         }
 
-        fn dev(&self, i: u32) -> Option<Device<'_>> {
+        fn dev(&self, i: u32) -> Option<Device<'static>> {
             self.nvml.device_by_index(i).ok()
         }
     }
@@ -200,32 +212,52 @@ pub(crate) mod nv {
         }
 
         fn infos(&self) -> Vec<Info> {
-            (0..self.count).filter_map(|i| Some(info(&self.nvml, i, &self.dev(i)?))).collect()
+            (0..self.count).filter_map(|i| Some(info(self.nvml, i, &self.dev(i)?))).collect()
         }
 
-        /// Every GPU at once, each on its own thread: a PCIe read alone
-        /// waits 20 ms on the driver, so one after another adds up.
+        /// Every GPU at once, each on its own thread: a PCIe read without
+        /// GPM waits 20 ms on the driver, so one after another adds up.
         fn sample(&mut self, now: i64) -> Vec<Sample> {
-            let this = &*self;
-            let read: Vec<Option<(Sample, u64)>> = std::thread::scope(|sc| {
-                let jobs: Vec<_> = (0..this.count)
-                    .map(|i| {
+            let prev = std::mem::take(&mut self.gpm_prev);
+            // What the threads share (the GPM samples, not shareable, move into them).
+            let (nvml, fixed, seen, passwd, last) = (self.nvml, &self.fixed, &self.seen, &self.passwd, &self.gpm_last);
+            // Per GPU: its sample and process-utilization stamp, and the GPM sample to keep.
+            type Read = (Option<(Sample, u64)>, Option<Gpm>);
+            let read: Vec<Read> = std::thread::scope(|sc| {
+                let jobs: Vec<_> = prev
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, prev)| {
                         sc.spawn(move || {
-                            let d = this.dev(i)?;
-                            let (fans, ecc) = this.fixed[i as usize];
-                            let mut x = sample(&d, now, fans, ecc);
-                            let (procs, seen) = procs(&d, this.seen[i as usize], &this.passwd);
+                            let Ok(d) = nvml.device_by_index(i as u32) else { return (None, None) };
+                            let (fans, ecc, gpm) = fixed[i];
+                            let next = gpm.then(|| d.gpm_sample().ok().map(|s| (std::time::Instant::now(), s))).flatten();
+                            // GPM needs a long window (its counters read 0 under ~1 s on
+                            // some GPUs): too short, keep the older sample and let it grow,
+                            // showing the last counters meanwhile.
+                            let (mut x, keep) = match (prev, next) {
+                                (Some(a), Some(b)) if b.0 - a.0 >= GPM_MIN => {
+                                    let mut x = sample(&d, now, fans, ecc, false);
+                                    deep(nvml, &a.1, &b.1, &mut x);
+                                    (x, Some(b))
+                                }
+                                (Some(a), _) => (Sample { gpm: last[i], ..sample(&d, now, fans, ecc, true) }, Some(a)),
+                                (None, b) => (sample(&d, now, fans, ecc, true), b),
+                            };
+                            let (procs, seen) = procs(&d, seen[i], passwd);
                             x.procs = procs;
-                            Some((x, seen))
+                            (Some((x, seen)), keep)
                         })
                     })
                     .collect();
-                jobs.into_iter().map(|j| j.join().ok().flatten()).collect()
+                jobs.into_iter().map(|j| j.join().unwrap_or((None, None))).collect()
             });
             let mut out = Vec::with_capacity(read.len());
-            for (i, r) in read.into_iter().enumerate() {
+            for (i, (r, gpm)) in read.into_iter().enumerate() {
+                self.gpm_prev.push(gpm);
                 if let Some((x, seen)) = r {
                     self.seen[i] = seen;
+                    self.gpm_last[i] = x.gpm;
                     out.push(x);
                 }
             }
@@ -321,13 +353,39 @@ pub(crate) mod nv {
         }
     }
 
-    fn sample(d: &Device, now: i64, fans: u32, ecc_on: bool) -> Sample {
-        // TX and RX each wait 20 ms on the driver: read them side by side.
-        let (pcie_tx, pcie_rx) = std::thread::scope(|sc| {
-            let tx = sc.spawn(|| d.pcie_throughput(PcieUtilCounter::Send).ok());
-            let rx = d.pcie_throughput(PcieUtilCounter::Receive).ok();
-            (tx.join().ok().flatten(), rx)
-        });
+    /// GPM's counters are the difference of two samples at least this far apart.
+    const GPM_MIN: std::time::Duration = std::time::Duration::from_millis(900);
+
+    /// The GPM counters between two samples, into `x`: `GPM`'s, and PCIe
+    /// traffic (MiB/s), which replaces NVML's 20 ms-per-read counter.
+    fn deep(nvml: &Nvml, a: &nvml_wrapper::GpmSample, b: &nvml_wrapper::GpmSample, x: &mut Sample) {
+        use nvml_wrapper::enums::gpm::GpmMetricId::*;
+        let ids = [GraphicsUtil, SmUtil, SmOccupancy, AnyTensorUtil, DramBwUtil, Fp32Util, Fp16Util, Fp64Util, IntegerUtil, PcieTxPerSec, PcieRxPerSec];
+        let Ok(got) = nvml_wrapper::gpm::gpm_metrics_get(nvml, a, b, &ids) else { return };
+        let v: Vec<Option<f64>> = got.into_iter().map(|r| r.ok().map(|m| m.value).filter(|v| v.is_finite())).collect();
+        for (i, slot) in x.gpm.iter_mut().enumerate() {
+            *slot = v.get(i).copied().flatten().map(|p| p.clamp(0.0, 100.0) as f32);
+        }
+        let kbs = |mib: Option<f64>| mib.map(|m| (m * 1048.576) as u32);
+        x.pcie_tx = kbs(v.get(9).copied().flatten()).or(x.pcie_tx);
+        x.pcie_rx = kbs(v.get(10).copied().flatten()).or(x.pcie_rx);
+    }
+
+    fn sample(d: &Device, now: i64, fans: u32, ecc_on: bool, pcie: bool) -> Sample {
+        // TX and RX each wait 20 ms on the driver: read side by side, and
+        // only without GPM, which counts them for free.
+        let (pcie_tx, pcie_rx) = if !pcie {
+            (None, None)
+        } else {
+            std::thread::scope(|sc| {
+                let tx = sc.spawn(|| d.pcie_throughput(PcieUtilCounter::Send).ok());
+                let rx = d.pcie_throughput(PcieUtilCounter::Receive).ok();
+                (tx.join().ok().flatten(), rx)
+            })
+        };
+        use nvml_wrapper::enum_wrappers::device::PerformancePolicy as P;
+        let held = [P::Power, P::Thermal, P::SyncBoost, P::BoardLimit, P::LowUtilization, P::Reliability]
+            .map(|p| d.violation_status(p).ok().map(|v| v.violation_time));
         let util = d.utilization_rates().ok();
         let mem = d.memory_info().ok();
         let enc = d.encoder_stats().ok();
@@ -375,6 +433,8 @@ pub(crate) mod nv {
                     .filter_map(|k| d.total_ecc_errors(k, EccCounter::Volatile).ok())
                     .sum()
             }),
+            gpm: Default::default(),
+            held,
             procs: vec![],
         }
     }

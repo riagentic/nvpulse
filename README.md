@@ -1,25 +1,33 @@
-# nvidia
+# GPU Pulse
 
-An [aio-rs](https://github.com/riagentic/aio-rs) app (app): a desktop window on a saved cell.
+Every number an NVIDIA GPU gives on Linux, live and charted, and the settings that change it.
+An [aio-rs](https://github.com/riagentic/aio-rs) desktop app: Rust reads the driver (NVML), the
+window is the shared Electron runtime.
 
-```sh
-ax dev nvidia                 # the window; a saved edit hot-patches in
-ax test nvidia                # its tests
-ax build nvidia               # its installable app (ax build nvidia --list: every kind)
-ax dev nvidia --web           # the same window in a browser
-ax build nvidia --android     # signed APKs for a phone
-ax release nvidia             # a signed release for its users' updates
-```
+## Pages
 
-A fresh clone builds as it is: Cargo.toml takes aio-rs from git (aio-rs v0.4.1), Cargo.lock
-pins its commit. `ax pin` says which; `ax pin <version>` (or `main`, `latest`,
-an aio-rs checkout's folder) moves the app to another.
-Needs: `ax` (aio-rs's install script, or `cargo install --locked --git https://github.com/riagentic/aio-rs aio-rs-cli`),
-then `ax setup` once per machine.
+| Page | Shows |
+|---|---|
+| Overview | gauges (load, VRAM, temperature, power, fan, clock), six live charts, busiest processes |
+| Memory | VRAM map by owner (each process, driver reserve, unattributed, free), BAR1, ECC, history |
+| Processes | every GPU process: VRAM, SM / memory / encoder / decoder share, user, command; sort, search, end |
+| Performance | clocks vs max, P-state, every clock-limit reason, power, PCIe link and traffic, video engines |
+| Thermals | temperature against slowdown / shutdown / your alert, each fan's % and RPM |
+| Hardware | every static fact (IDs, firmware, limits, PCI, supported clocks); copy as text |
+| Tuning | power limit, persistence, GPU / memory clock locks, compute mode, fans, clock offsets; change log |
 
-Its version is `[app] version` (major.minor) in aio.toml; each build is
-`major.minor.<commit count>` (`-dirty.<hash>` from uncommitted changes).
-More targets in one `ax build`: `[build] targets` in aio.toml.
+Keys: `1`–`7` pages · `[` `]` GPU · `Space` pause · `,` settings.
 
-The app is `src/lib.rs`; `app/` is its launcher; aio.toml its one config.
-The guide: https://github.com/riagentic/aio-rs/blob/v0.4.1/docs/README.md
+## Notes
+
+- VRAM *contents* are private to each process; the map shows who owns what, the deepest view the driver gives.
+- Driver settings run `nvidia-smi` through `pkexec` (the desktop asks for the password). Fans and
+  offsets run `nvidia-settings` and need X11 with Coolbits (4 fans, 8 offsets).
+- Needs the NVIDIA driver (`libnvidia-ml.so.1`). No driver: the app says so.
+
+## Develop
+
+    ax dev nvidia      # run, hot-patched
+    ax test nvidia     # tests (simulated GPUs)
+    ax lint            # checks + clippy
+    ax build nvidia    # installable app in dist/

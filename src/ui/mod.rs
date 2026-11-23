@@ -1,0 +1,326 @@
+//! The window: GPUs on the left, the chosen GPU's page on the right.
+mod hardware;
+mod memory;
+mod overview;
+mod performance;
+mod processes;
+mod settings;
+mod thermals;
+mod tuning;
+pub mod widgets;
+
+use crate::live::{INFOS, NOW, PAUSED, SYSTEM, at, info, use_sampler};
+use crate::model::{self, Sev, pct, throttle_reasons, throttle_worst};
+use crate::prefs::{PAGES, PrefsCalls as _, Ui, part, prefs, use_live};
+use aio::kit::{EmptyState, GlobalKeys, ToastHost, use_global_key};
+use aio::ui::prelude::*;
+use widgets::tone;
+
+/// Settings dialog open.
+pub static SETTINGS: Global<bool> = Global::new(|| false);
+
+/// The GPU shown: the chosen one while it exists, else the first.
+fn shown() -> u32 {
+    let n = INFOS.with(Vec::len) as u32;
+    let g = part(|p| &p.gpu).get();
+    if g < n { g } else { 0 }
+}
+
+pub fn fahrenheit() -> bool {
+    part(|p| &p.fahrenheit).get()
+}
+
+pub fn deg(c: u32) -> String {
+    model::temp(c, fahrenheit())
+}
+
+#[component]
+pub fn App() -> View {
+    use_live();
+    use_sampler();
+    let light = part(|p| &p.light);
+    let theme = aio::kit::theme_css(aio::hue!());
+    rsx! {
+        style { {aio::use_css!(!light.get(), &theme; "assets/style.css")} }
+        GlobalKeys {
+            Keys {}
+            ToastHost {}
+            if SYSTEM.with(|s| s.error.is_some()) {
+                div { class: "nodriver",
+                    EmptyState { icon: "⚠", title: "No NVIDIA GPU to show",
+                        description: SYSTEM.with(|s| s.error.clone().unwrap_or_default()) }
+                }
+            } else {
+                div { class: "app",
+                    Side {}
+                    main { class: "main",
+                        for (g, page) in [(shown(), part(|p| &p.page).get())] {
+                            Page { key: "{g}-{page}", g, page }
+                        }
+                    }
+                }
+            }
+            settings::Settings {}
+        }
+    }
+}
+
+/// Keys: 1–7 pages, [ ] GPUs, space pauses, , settings.
+#[component]
+fn Keys() -> View {
+    let go = |n: usize| move |_| _ = act!(show(shown(), PAGES[n].0.to_string()));
+    use_global_key("1", go(0));
+    use_global_key("2", go(1));
+    use_global_key("3", go(2));
+    use_global_key("4", go(3));
+    use_global_key("5", go(4));
+    use_global_key("6", go(5));
+    use_global_key("7", go(6));
+    let step = |d: i64| {
+        let n = INFOS.with(Vec::len) as i64;
+        if n > 0 {
+            let g = (shown() as i64 + d).rem_euclid(n) as u32;
+            _ = act!(show(g, prefs().page.clone()));
+        }
+    };
+    use_global_key("]", move |_| step(1));
+    use_global_key("[", move |_| step(-1));
+    use_global_key("space", |_| PAUSED.update(|p| *p = !*p));
+    use_global_key(",", |_| SETTINGS.set(true));
+    rsx! {}
+}
+
+#[component]
+fn Side() -> View {
+    rsx! {
+        aside { class: "side",
+            div { class: "brand",
+                svg { view_box: "0 0 32 32", class: "logo", "aria-hidden": "true",
+                    rect { x: "3", y: "3", width: "26", height: "26", rx: "7" }
+                    path { d: "M8 19h4l2-7 4 12 2-5h4" }
+                }
+                div { b { "GPU Pulse" } small { "NVIDIA on Linux" } }
+            }
+            nav { class: "gpus", "aria-label": "GPUs",
+                for i in INFOS.with(|v| v.iter().map(|g| g.index).collect::<Vec<_>>()) {
+                    GpuCard { key: "{i}", g: i }
+                }
+            }
+            div { class: "sys",
+                div { span { "Driver" } b { {SYSTEM.with(|s| s.driver.clone())} } }
+                div { span { "CUDA" } b { {SYSTEM.with(|s| s.cuda.clone())} } }
+                div { span { "NVML" } b { {SYSTEM.with(|s| s.nvml.clone())} } }
+            }
+            div { class: "side-foot",
+                button { class: if PAUSED.get() { "icon-btn on" } else { "icon-btn" }, "data-t": "pause",
+                    title: "Pause or resume sampling (Space)",
+                    onclick: move |_| PAUSED.update(|p| *p = !*p),
+                    if PAUSED.get() { "▶ Resume" } else { "❚❚ Pause" }
+                }
+                button { class: "icon-btn", "data-t": "open-settings", title: "Settings (,)",
+                    onclick: move |_| SETTINGS.set(true), "⚙ Settings" }
+            }
+            div { class: if PAUSED.get() { "pulse paused" } else { "pulse" },
+                i {}
+                span { if PAUSED.get() { "Paused" } else { "Live · every {part(|p| &p.interval_ms)} ms" } }
+            }
+        }
+    }
+}
+
+/// A GPU in the side list: its load at a glance; a click shows it.
+#[component]
+fn GpuCard(g: u32) -> View {
+    let util = move || at(g, |s| s.util_gpu.unwrap_or(0) as f64).unwrap_or(0.0);
+    let vram = move || at(g, |s| s.mem_pct()).unwrap_or(0.0);
+    rsx! {
+        button { class: if shown() == g { "gpu-card on" } else { "gpu-card" }, "data-t": "gpu-{g}",
+            onclick: move |_| _ = act!(show(g, prefs().page.clone())),
+            div { class: "gc-head",
+                span { class: "gc-idx", "{g}" }
+                b { {info(g, |i| i.name.replace("NVIDIA ", "")).unwrap_or_default()} }
+            }
+            div { class: "gc-row",
+                div { class: "mini t-{tone(util(), 70.0, 95.0)}",
+                    svg { view_box: "0 0 36 36",
+                        circle { class: "track", cx: "18", cy: "18", r: "15", "pathLength": "100" }
+                        circle { class: "fill", cx: "18", cy: "18", r: "15", "pathLength": "100",
+                            "stroke-dasharray": "{util():.1} 100", transform: "rotate(-90 18 18)" }
+                    }
+                    span { "{util():.0}%" }
+                }
+                div { class: "gc-nums",
+                    span { class: "t-{temp_tone(g)}", {at(g, |s| s.temp.map(deg)).flatten().unwrap_or("—".into())} }
+                    span { {at(g, |s| s.power.map(model::watts)).flatten().unwrap_or("—".into())} }
+                }
+            }
+            div { class: "gc-vram",
+                div { class: "bar t-{tone(vram(), 80.0, 95.0)}", i { style: "width: {vram():.1}%" } }
+                small { {at(g, |s| format!("{} / {}", model::bytes(s.mem_used + s.mem_reserved), model::bytes(s.mem_total()))).unwrap_or_default()} }
+            }
+        }
+    }
+}
+
+/// A temperature's tone against the GPU's slowdown point and the alert.
+pub fn temp_tone(g: u32) -> &'static str {
+    let t = at(g, |s| s.temp).flatten().unwrap_or(0) as f64;
+    let alert = part(|p| &p.alert_temp).get() as f64;
+    let slow = info(g, |i| i.t_slowdown).flatten().map_or(alert + 10.0, |v| v as f64);
+    tone(t, alert - 8.0, alert.min(slow))
+}
+
+#[component]
+fn Page(g: u32, page: String) -> View {
+    rsx! {
+        Head { g }
+        Alerts { g }
+        nav { class: "tabs", role: "tablist", "aria-label": "Pages",
+            for (i, (id, label)) in PAGES.iter().enumerate() {
+                button { key: "{id}", role: "tab", "data-t": "tab-{id}",
+                    class: if page == *id { "tab on" } else { "tab" },
+                    "aria-selected": "{page == *id}",
+                    onclick: move |_| _ = act!(show(g, id.to_string())),
+                    "{label}" kbd { "{i + 1}" }
+                }
+            }
+        }
+        div { class: "page", "data-t": "page-{page}",
+            {match page.as_str() {
+                "memory" => rsx! { memory::Memory { g } },
+                "processes" => rsx! { processes::Processes { g } },
+                "performance" => rsx! { performance::Performance { g } },
+                "thermals" => rsx! { thermals::Thermals { g } },
+                "hardware" => rsx! { hardware::Hardware { g } },
+                "tuning" => rsx! { tuning::Tuning { g } },
+                _ => rsx! { overview::Overview { g } },
+            }}
+        }
+    }
+}
+
+/// The GPU's name and what state it is in, as chips.
+#[component]
+fn Head(g: u32) -> View {
+    let worst = move || at(g, |s| s.throttle.and_then(throttle_worst)).flatten();
+    rsx! {
+        header { class: "head",
+            div {
+                h1 { {info(g, |i| i.name.clone()).unwrap_or_default()} }
+                p { class: "muted mono", {info(g, |i| format!("GPU {} · {} · {}", i.index, i.bus_id, i.uuid)).unwrap_or_default()} }
+            }
+            div { class: "chips",
+                span { class: "chip", {info(g, |i| i.arch.clone()).unwrap_or_default()} }
+                span { class: "chip", title: "Performance state: P0 is the fastest, P8 and up rest",
+                    {at(g, |s| s.pstate.map(|p| format!("P{p}"))).flatten().unwrap_or("P?".into())} }
+                span { class: "chip", title: "PCIe link now",
+                    {at(g, |s| model::link(s.pcie_gen, s.pcie_width)).unwrap_or_default()} }
+                span { class: match worst() {
+                        Some(Sev::Bad) => "chip t-bad",
+                        Some(Sev::Warn) => "chip t-warn",
+                        Some(Sev::Info) => "chip t-info",
+                        _ => "chip t-ok",
+                    },
+                    title: {at(g, |s| throttle_reasons(s.throttle.unwrap_or(0)).iter().map(|r| r.1).collect::<Vec<_>>().join("\n")).unwrap_or_default()},
+                    {match worst() {
+                        None => "Clocks free".to_string(),
+                        Some(Sev::Idle) => "Idle".to_string(),
+                        _ => at(g, |s| throttle_reasons(s.throttle.unwrap_or(0)).into_iter().filter(|r| r.2 != Sev::Idle).map(|r| r.0).collect::<Vec<_>>().join(" · ")).unwrap_or_default(),
+                    }}
+                }
+                if at(g, |s| s.persistence == Some(true)).unwrap_or(false) {
+                    span { class: "chip t-info", "Persistence" }
+                }
+                if at(g, |s| s.display_active == Some(true)).unwrap_or(false) {
+                    span { class: "chip", "Display" }
+                }
+            }
+        }
+    }
+}
+
+/// Warnings that matter now: too hot, slowed by hardware.
+#[component]
+fn Alerts(g: u32) -> View {
+    let hot = move || {
+        let alert = part(|p| &p.alert_temp).get();
+        at(g, |s| s.temp.filter(|t| *t >= alert)).flatten()
+    };
+    let hw = move || at(g, |s| s.throttle.is_some_and(|m| throttle_worst(m) == Some(Sev::Bad))).unwrap_or(false);
+    let near = move || at(g, |s| s.power_pct().filter(|p| *p >= 98.0)).flatten();
+    rsx! {
+        if hot().is_some() {
+            div { class: "alert t-bad", role: "alert", "data-t": "alert-hot",
+                b { "Hot: " } "{hot().map(deg).unwrap_or_default()} is at or above your alert of {deg(part(|p| &p.alert_temp).get())}." }
+        }
+        if hw() {
+            div { class: "alert t-bad", role: "alert",
+                b { "Hardware slowdown: " } "the GPU is cutting its clocks to protect itself. Check cooling and power." }
+        }
+        if near().is_some() {
+            div { class: "alert t-warn",
+                b { "At the power limit: " } "clocks are held back by the power cap ({near().unwrap_or(0.0):.0} %)." }
+        }
+    }
+}
+
+/// Share of `now` in `max`, 0 when either is unknown.
+pub fn share(now: Option<u32>, max: Option<u32>) -> f64 {
+    match (now, max) {
+        (Some(n), Some(m)) => pct(n as u64, m as u64),
+        _ => 0.0,
+    }
+}
+
+/// How many GPUs the app reads (for tests and the side list).
+pub fn gpus() -> usize {
+    NOW.with(Vec::len)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aio::testing::TestUi;
+
+    #[test]
+    fn every_gpu_is_listed_and_every_page_opens() {
+        let mut ui = TestUi::new(App);
+        assert!(ui.present("gpu-0") && ui.present("gpu-1"), "both simulated GPUs");
+        assert!(ui.present("page-overview"));
+        for (id, _) in PAGES {
+            ui.click(&format!("tab-{id}"));
+            assert!(ui.present(&format!("page-{id}")), "{id} opens");
+        }
+        ui.click("gpu-1");
+        ui.click("tab-memory");
+        assert!(ui.text("stat-Processes").contains('1'), "GPU 1 runs one process");
+        ui.expect_cell(&Ui, "GPU 1 memory kept", |p| p.gpu == 1 && p.page == "memory");
+    }
+
+    #[test]
+    fn processes_filter_and_settings_change_the_period() {
+        let mut ui = TestUi::new(App);
+        ui.click("tab-processes");
+        ui.click("all-gpus");
+        assert!(ui.text("procs").contains("python3") && ui.text("procs").contains("Xorg"));
+        ui.type_text("find", "pyth");
+        assert!(!ui.text("procs").contains("Xorg"), "filtered out");
+        ui.type_text("find", "nothing-like-this");
+        assert!(ui.present("no-procs"));
+
+        ui.click("open-settings");
+        ui.select("interval", "500");
+        ui.click("fahrenheit");
+        ui.expect_cell(&Ui, "period and unit kept", |p| p.interval_ms == 500 && p.fahrenheit);
+        ui.click("close-settings");
+    }
+
+    #[test]
+    fn the_hot_alert_follows_the_threshold() {
+        let mut ui = TestUi::new(App);
+        assert!(!ui.present("alert-hot"), "the simulated GPU runs cool");
+        ui.run(|| act!(set_alert(40)));
+        ui.settle();
+        assert!(ui.present("alert-hot"), "40 °C is below the simulated GPU's heat");
+    }
+}

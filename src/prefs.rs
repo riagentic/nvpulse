@@ -1,0 +1,153 @@
+//! What the app keeps between runs: the person's choices and the log of
+//! settings they changed. Live readings never come here: they are the
+//! view's (`live`), as they change every second and are worth nothing later.
+use aio::{ensure, reject};
+
+pub const PAGES: &[(&str, &str)] = &[
+    ("overview", "Overview"),
+    ("memory", "Memory"),
+    ("processes", "Processes"),
+    ("performance", "Performance"),
+    ("thermals", "Thermals"),
+    ("hardware", "Hardware"),
+    ("tuning", "Tuning"),
+];
+pub const INTERVALS: &[u32] = &[250, 500, 1000, 2000, 5000];
+pub const WINDOWS: &[u32] = &[60, 300, 900, 1800, 3600];
+
+/// One change made to a GPU, and how it went.
+#[aio::data]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Change {
+    pub at: i64,
+    pub gpu: u32,
+    pub what: String,
+    pub ok: bool,
+    pub said: String,
+}
+
+pub const KEEP_CHANGES: usize = 200;
+
+#[aio::cell(persist, coalesce, custom_default, id = "prefs")]
+pub struct Prefs {
+    /// Sampling period, ms.
+    pub interval_ms: u32,
+    /// How much history the charts show, s.
+    pub window_s: u32,
+    pub fahrenheit: bool,
+    pub light: bool,
+    /// °C at which the app warns.
+    pub alert_temp: u32,
+    pub gpu: u32,
+    pub page: String,
+    pub changes: Vec<Change>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            interval_ms: 1000,
+            window_s: 300,
+            fahrenheit: false,
+            light: false,
+            alert_temp: 85,
+            gpu: 0,
+            page: "overview".into(),
+            changes: vec![],
+        }
+    }
+}
+
+#[aio::methods]
+impl Prefs {
+    pub fn set_interval(&mut self, ms: u32) -> aio::Result {
+        ensure!(INTERVALS.contains(&ms), "sampling period must be one of {INTERVALS:?} ms");
+        self.interval_ms = ms;
+        Ok(())
+    }
+
+    pub fn set_window(&mut self, s: u32) -> aio::Result {
+        ensure!(WINDOWS.contains(&s), "history window must be one of {WINDOWS:?} s");
+        self.window_s = s;
+        Ok(())
+    }
+
+    pub fn set_fahrenheit(&mut self, on: bool) {
+        self.fahrenheit = on;
+    }
+
+    pub fn set_light(&mut self, on: bool) {
+        self.light = on;
+    }
+
+    pub fn set_alert(&mut self, c: u32) -> aio::Result {
+        ensure!((40..=110).contains(&c), "alert temperature must be 40–110 °C");
+        self.alert_temp = c;
+        Ok(())
+    }
+
+    /// Show `page` of GPU `gpu`.
+    pub fn show(&mut self, gpu: u32, page: String) -> aio::Result {
+        if !PAGES.iter().any(|p| p.0 == page) {
+            reject!("no page {page}");
+        }
+        (self.gpu, self.page) = (gpu, page);
+        Ok(())
+    }
+
+    /// Note a change made to GPU `gpu`; the newest `KEEP_CHANGES` stay.
+    pub fn record(&mut self, cx: &aio::Cx, gpu: u32, what: String, ok: bool, said: String) {
+        self.changes.insert(0, Change { at: cx.now(), gpu, what, ok, said });
+        self.changes.truncate(KEEP_CHANGES);
+    }
+
+    pub fn clear_changes(&mut self) {
+        self.changes.clear();
+    }
+
+    /// Samples the charts keep for the window at this period.
+    #[derived]
+    pub fn keep(&self) -> usize {
+        (self.window_s as usize * 1000 / self.interval_ms.max(1) as usize).max(2)
+    }
+}
+
+aio::client!(Prefs, prefs);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aio::testing::TestCells;
+
+    #[test]
+    fn choices_are_checked_and_kept() {
+        let mut t = TestCells::new();
+        let p = t.cell::<Prefs>();
+        assert_eq!(p.state().interval_ms, 1000, "a fresh app samples every second");
+        assert_eq!(p.state().keep(), 300);
+        p.set_interval(500).unwrap();
+        p.set_window(60).unwrap();
+        assert_eq!(p.state().keep(), 120);
+        assert!(p.set_interval(3).is_err());
+        assert!(p.set_window(7).is_err());
+        assert!(p.set_alert(200).is_err());
+        assert!(p.show(1, "nope".into()).is_err());
+        p.show(1, "memory".into()).unwrap();
+        assert_eq!((p.state().gpu, p.state().page.as_str()), (1, "memory"));
+        assert_eq!(p.state().interval_ms, 500, "a refusal changed nothing");
+    }
+
+    #[test]
+    fn the_change_log_keeps_the_newest_first() {
+        let mut t = TestCells::new();
+        let p = t.cell::<Prefs>();
+        for i in 0..KEEP_CHANGES + 5 {
+            p.record(0, format!("change {i}"), true, String::new()).unwrap();
+        }
+        let s = p.state();
+        assert_eq!(s.changes.len(), KEEP_CHANGES);
+        assert_eq!(s.changes[0].what, format!("change {}", KEEP_CHANGES + 4));
+        p.clear_changes().unwrap();
+        assert!(p.state().changes.is_empty());
+    }
+}

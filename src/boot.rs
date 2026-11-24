@@ -1,25 +1,25 @@
 //! Settings applied at every boot, in the fewest places root needs: the
 //! program's copy in libexec (where a service may run it), its settings and
-//! crash marker in `/var/lib/nvscope` (where it may write) and the systemd
-//! unit that runs `nvscope --boot`. Crash guard: a marker set while applying
+//! crash marker in `/var/lib/nvpulse` (where it may write) and the systemd
+//! unit that runs `nvpulse --boot`. Crash guard: a marker set while applying
 //! and for two minutes after; found at the next boot, the boot settings are
 //! skipped (and stay skipped) until they are saved again.
 use crate::tune::Op;
 
-pub const BIN: &str = "/usr/local/libexec/nvscope/nvscope";
-pub const CONF: &str = "/var/lib/nvscope/boot.conf";
-pub const UNIT: &str = "/etc/systemd/system/nvscope-boot.service";
-pub const UNIT_NAME: &str = "nvscope-boot.service";
+pub const BIN: &str = "/usr/local/libexec/nvpulse/nvpulse";
+pub const CONF: &str = "/var/lib/nvpulse/boot.conf";
+pub const UNIT: &str = "/etc/systemd/system/nvpulse-boot.service";
+pub const UNIT_NAME: &str = "nvpulse-boot.service";
 /// Set while applying and for `SETTLE` after; still there at boot: the last one crashed.
-pub const MARK: &str = "/var/lib/nvscope/applying";
+pub const MARK: &str = "/var/lib/nvpulse/applying";
 /// Set when a boot skipped the settings; cleared by saving them again.
-pub const SKIPPED: &str = "/var/lib/nvscope/skipped";
+pub const SKIPPED: &str = "/var/lib/nvpulse/skipped";
 pub const SETTLE: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The systemd unit.
 pub fn unit() -> String {
     format!(
-        "[Unit]\nDescription=nvscope: apply saved GPU settings\nWants=nvidia-persistenced.service\nAfter=systemd-modules-load.service nvidia-persistenced.service\n\n\
+        "[Unit]\nDescription=nvpulse: apply saved GPU settings\nWants=nvidia-persistenced.service\nAfter=systemd-modules-load.service nvidia-persistenced.service\n\n\
          [Service]\nType=simple\nExecStart={BIN} --boot\n\n[Install]\nWantedBy=multi-user.target\n"
     )
 }
@@ -43,7 +43,7 @@ pub fn set(conf: &str, uuid: &str, ops: &[Op]) -> String {
     if !ops.is_empty() {
         out.push(line(uuid, ops));
     }
-    let mut text = "# nvscope: applied at boot by nvscope-boot.service. One GPU a line.\n".to_string();
+    let mut text = "# nvpulse: applied at boot by nvpulse-boot.service. One GPU a line.\n".to_string();
     out.iter().for_each(|l| text.push_str(&format!("{l}\n")));
     text
 }

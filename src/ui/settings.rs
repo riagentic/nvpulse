@@ -61,7 +61,7 @@ pub fn Settings() -> View {
                     h4 { "Keys" }
                     p { kbd { "1" } "–" kbd { "9" } " pages · " kbd { "0" } " all GPUs · " kbd { "[" } " " kbd { "]" } " previous / next GPU · " kbd { "Space" } " pause · " kbd { "," } " settings" }
                 }
-                p { class: "note", "data-t": "trademarks", "NVIDIA, CUDA and GeForce are trademarks of NVIDIA Corporation. nvscope is not affiliated with or endorsed by NVIDIA." }
+                p { class: "note", "data-t": "trademarks", "NVIDIA, CUDA and GeForce are trademarks of NVIDIA Corporation. nvpulse is not affiliated with or endorsed by NVIDIA." }
             }
         }
     }

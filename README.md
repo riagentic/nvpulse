@@ -1,4 +1,4 @@
-# nvscope
+# nvpulse
 
 All-in-one NVIDIA GPU monitor and tuner for Linux: see everything your GPU is doing, and why.
 Every number the driver gives, live and charted, and the settings that change it.
@@ -41,28 +41,28 @@ Keys: `1`–`9` the first nine pages · `0` all GPUs · `[` `]` GPU · `Space` p
 
 - VRAM *contents* are private to each process; the map shows who owns what, the deepest view the driver gives.
 - Every change runs the app's own binary as root through `pkexec` (the desktop asks for the
-  password): `nvscope --apply <GPU-UUID> power-limit=120 fan=60 …`. It parses only known
+  password): `nvpulse --apply <GPU-UUID> power-limit=120 fan=60 …`. It parses only known
   settings, checks each against the GPU's own limits and applies it through NVML: X11 or
   Wayland, no Coolbits, no other tool.
 - Needs the NVIDIA driver (`libnvidia-ml.so.1`). No driver: the app says so.
 
 ## Develop
 
-    ax dev nvscope      # run, hot-patched
-    ax test nvscope     # tests (simulated GPUs)
+    ax dev nvpulse      # run, hot-patched
+    ax test nvpulse     # tests (simulated GPUs)
     ax lint            # checks + clippy
-    ax build nvscope    # installable app in dist/
+    ax build nvpulse    # installable app in dist/
 
 ## At boot
 
 The app keeps everything in its own data folder. Only "At boot" writes outside it, as root,
 since a boot service may only run root-owned files:
 
-- `/usr/local/libexec/nvscope/nvscope`: a copy of the program
-- `/var/lib/nvscope/`: `boot.conf` (one `<GPU UUID> <setting>…` line per GPU) and the crash marker
-- `/etc/systemd/system/nvscope-boot.service`: runs `nvscope --boot`
+- `/usr/local/libexec/nvpulse/nvpulse`: a copy of the program
+- `/var/lib/nvpulse/`: `boot.conf` (one `<GPU UUID> <setting>…` line per GPU) and the crash marker
+- `/etc/systemd/system/nvpulse-boot.service`: runs `nvpulse --boot`
 
-Crash guard: a marker in `/var/lib/nvscope/` stays while settings are applied and for two
+Crash guard: a marker in `/var/lib/nvpulse/` stays while settings are applied and for two
 minutes after. If a boot finds it, the last boot ended within those two minutes (a crash, a
 hang, or a restart that quick): the settings are skipped until you save them again, and the
 Tuning page says so. "Stop applying at boot" removes them all.
@@ -76,7 +76,7 @@ and the copy keeps applying them at every boot.
 ## Demo
 
 No NVIDIA GPU here? The start screen offers a demo with two simulated GPUs, or start it with
-`NVSCOPE_DEMO=1 nvscope`. A "Demo" tag shows, and Tuning changes nothing.
+`NVPULSE_DEMO=1 nvpulse`. A "Demo" tag shows, and Tuning changes nothing.
 
 ## Energy cost
 

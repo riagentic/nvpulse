@@ -113,7 +113,7 @@ fn Side() -> View {
                     rect { x: "3", y: "3", width: "26", height: "26", rx: "7" }
                     path { d: "M8 19h4l2-7 4 12 2-5h4" }
                 }
-                div { b { "nvscope" } small { "NVIDIA GPUs on Linux" } }
+                div { b { "nvpulse" } small { "NVIDIA GPUs on Linux" } }
             }
             if INFOS.with(Vec::len) > 1 {
                 button { class: if part(|p| &p.page).get() == FLEET { "fleet-btn on" } else { "fleet-btn" }, "data-t": "fleet",

@@ -7,7 +7,7 @@ use aio_shell::Start;
 static MENU: &[aio_shell::desktop::Item] = &[aio_shell::desktop::Item::run("Pause or resume sampling", app::live::toggle_pause)];
 
 fn main() -> std::io::Result<()> {
-    // `nvscope --apply …` and the boot flags: the root helper (pkexec, systemd); no window.
+    // `nvpulse --apply …` and the boot flags: the root helper (pkexec, systemd); no window.
     // Lossy: an argument that isn't UTF-8 never panics, it fails to parse.
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if args.first().is_some_and(|a| app::tune::FLAGS.contains(&a.as_str())) {
@@ -20,7 +20,7 @@ fn main() -> std::io::Result<()> {
     // A tray needs a desktop to sit on: with no display (headless) GTK would abort.
     let desktop = ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|v| std::env::var_os(v).is_some_and(|d| !d.is_empty()));
     let tray = desktop.then_some(aio_shell::desktop::Tray {
-        tooltip: Some("nvscope"),
+        tooltip: Some("nvpulse"),
         close_to_tray: true,
         menu: MENU,
     });

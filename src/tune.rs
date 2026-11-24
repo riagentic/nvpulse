@@ -1,6 +1,6 @@
 //! Changing a GPU's settings. Each change is a checked `Op`; the app hands
 //! a list of them, as `key=value` words, to its own binary run as root
-//! (`nvscope --apply <uuid> <op>…` through `pkexec`), which checks them
+//! (`nvpulse --apply <uuid> <op>…` through `pkexec`), which checks them
 //! again against the GPU and applies them through NVML (`helper`). One path
 //! for every setting: X11 or Wayland, no Coolbits, no other tool.
 use crate::model::Info;
@@ -187,7 +187,7 @@ pub fn argv(uuid: &str, ops: &[Op]) -> Vec<String> {
 
 /// The command as a person would type it.
 pub fn shell_line(uuid: &str, ops: &[Op]) -> String {
-    format!("sudo nvscope {}", argv(uuid, ops).join(" "))
+    format!("sudo nvpulse {}", argv(uuid, ops).join(" "))
 }
 
 /// The helper's words for `args` (after `FLAG`): the GPU and its ops.
@@ -367,6 +367,6 @@ mod tests {
             assert!(parse_args(&a(bad)).is_err(), "{bad:?}");
         }
         assert!(parse_args(&[]).is_err());
-        assert_eq!(shell_line("GPU-1", &[Op::PowerLimit(120)]), "sudo nvscope --apply GPU-1 power-limit=120");
+        assert_eq!(shell_line("GPU-1", &[Op::PowerLimit(120)]), "sudo nvpulse --apply GPU-1 power-limit=120");
     }
 }

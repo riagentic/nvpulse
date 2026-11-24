@@ -172,9 +172,10 @@ fn watch_events() {
             }
         }
     };
-    // One watcher for the process, however many windows mount.
+    // One watcher for the process, however many windows mount; none for the
+    // demo (its GPUs are made up: this machine's errors are no part of it).
     static STARTED: std::sync::Once = std::sync::Once::new();
-    if !aio::paths::in_sandbox() {
+    if !aio::paths::in_sandbox() && !is_demo() {
         STARTED.call_once(|| _ = std::thread::Builder::new().name("gpu-events".into()).spawn(move || _ = watch()));
     }
 }

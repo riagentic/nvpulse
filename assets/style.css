@@ -193,7 +193,7 @@ b, strong, .num, td, dd { font-variant-numeric: tabular-nums; }
 .gauge .fill { stroke: var(--tone); filter: drop-shadow(0 0 6px color-mix(in srgb, var(--tone) 55%, transparent)); transition: stroke-dasharray .6s cubic-bezier(.2,.8,.2,1); }
 .gauge-text { position: absolute; top: 56px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; }
 .gauge-text strong { font: 700 22px var(--mono); letter-spacing: -.5px; }
-.gauge-text small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .6px; }
+.gauge-text small { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .3px; }
 .gauge-sub { margin-top: -12px; color: var(--muted); font: 11.5px var(--mono); text-align: center; }
 .thermo { display: grid; grid-template-columns: 170px 1fr; gap: 16px; align-items: center; }
 .thermo .gauge { border: 0; box-shadow: none; background: transparent; }
@@ -278,6 +278,8 @@ b, strong, .num, td, dd { font-variant-numeric: tabular-nums; }
 .procs tbody tr:hover { background: var(--panel-2); }
 .procs td.num, .procs th.num { text-align: right; }
 .procs td.cmd { max-width: 380px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12px; }
+/* The driver's words take the room left and end in "…": the table never scrolls sideways for them. */
+.events td.cmd { max-width: 0; width: 100%; }
 .pct { display: inline-grid; grid-template-columns: 42px auto; align-items: center; gap: 6px; font: 12px var(--mono); }
 .pct i { height: 5px; border-radius: 99px; background: var(--accent); justify-self: start; min-width: 1px; }
 .link-btn { all: unset; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--info); padding: 2px 6px; border-radius: 6px; }

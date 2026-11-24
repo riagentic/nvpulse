@@ -43,20 +43,23 @@ pub fn open() -> Box<dyn Probe> {
 
 // ---------- Simulated ----------
 
-/// Two GPUs whose load moves on a fixed, repeatable wave.
+/// Two GPUs whose load moves on a fixed, repeatable wave: a desktop and a training run.
 #[derive(Default)]
 pub struct Sim {
     tick: u32,
+    /// The newest sample's time (ms): the demo's jobs end and start before it.
+    now: i64,
 }
 
 impl Probe for Sim {
     fn jobs(&mut self, g: u32) -> Jobs {
-        let gib = 1u64 << 30;
+        let (gib, hour) = (1u64 << 30, 3_600_000);
+        // The running one started 3 h ago; the one before crashed 5 h ago (the demo log's Xid 31).
         let list = match g {
             0 => vec![],
             _ => vec![
-                Job { pid: 1001, running: true, start: 1_700_000_000_000, gpu: Some(40), mem: Some(20), peak: Some(15 * gib), ..Default::default() },
-                Job { pid: 990, start: 1_699_999_000_000, ms: 600_000, gpu: Some(85), mem: Some(60), peak: Some(18 * gib), ..Default::default() },
+                Job { pid: 1001, running: true, start: self.now - 3 * hour, gpu: Some(88), mem: Some(53), peak: Some(gib * 176 / 10), ..Default::default() },
+                Job { pid: 990, start: self.now - 5 * hour - 600_000, ms: 600_000, gpu: Some(85), mem: Some(60), peak: Some(18 * gib), ..Default::default() },
             ],
         };
         Jobs { on: Some(g != 0), list }
@@ -117,48 +120,64 @@ impl Probe for Sim {
 
     fn sample(&mut self, now: i64) -> Vec<Sample> {
         self.tick += 1;
-        let w = (self.tick % 20) * 5; // 0..95, repeating
+        self.now = now;
+        let t = self.tick as f32;
+        let gib = |tenths: u64| (tenths << 30) / 10;
+        // GPU 0 runs a desktop, light and uneven; GPU 1 a training run, busy,
+        // with a short dip every two minutes (a checkpoint saved).
+        let wave = [
+            9.0 + 5.0 * (t / 9.0).sin() + 3.0 * (t * 0.7).sin(),
+            if self.tick % 120 < 8 { 16.0 } else { 91.0 + 4.0 * (t / 6.0).sin() + 2.0 * (t * 1.3).sin() },
+        ];
         (0..2u32)
             .map(|i| {
-                let util = if i == 0 { w } else { 0 };
+                let util = wave[i as usize].clamp(0.0, 100.0) as u32;
+                let busy = util >= 20;
+                let proc = |pid, name: &str, cmd: &str, kind, mem, sm| Proc {
+                    pid,
+                    name: name.into(),
+                    cmd: cmd.into(),
+                    user: "ada".into(),
+                    kind,
+                    mem: Some(mem),
+                    sm: Some(sm),
+                    ..Default::default()
+                };
+                let (used, procs) = match i {
+                    0 => (gib(14), vec![proc(1000, "Xorg", "/usr/lib/xorg/Xorg :0", "G", gib(6), util * 6 / 10), proc(1010, "firefox", "/usr/lib/firefox/firefox", "G", gib(4), util * 4 / 10)]),
+                    _ => (gib(182), vec![proc(1001, "python3", "python3 train.py --epochs 40", "C", gib(175), util)]),
+                };
+                let fan = if i == 0 { 30 + util / 4 } else { 35 + util * 45 / 100 };
                 Sample {
                     t: now,
                     util_gpu: Some(util),
-                    util_mem: Some(util / 2),
+                    util_mem: Some(util * 6 / 10),
                     util_enc: Some(0),
-                    util_dec: Some(0),
-                    mem_used: (4 + i as u64 * 15) << 30,
-                    mem_free: (20 - i as u64 * 15) << 30,
+                    util_dec: Some(if i == 0 { 12 } else { 0 }),
+                    mem_used: used,
+                    mem_free: (24 << 30) - used,
                     mem_reserved: 0,
-                    temp: Some(40 + util / 3),
-                    fan_pct: vec![30 + util / 4],
-                    fan_rpm: vec![1200 + util * 10],
+                    temp: Some(if i == 0 { 42 + util / 4 } else { 45 + util * 3 / 10 }),
+                    fan_pct: vec![fan],
+                    fan_rpm: vec![900 + fan * 25],
                     fan_manual: vec![false],
-                    power: Some(10_000 + util * 1300),
+                    power: Some(if i == 0 { 18_000 + util * 900 } else { 22_000 + util * 1150 }),
                     power_limit: Some(145_000),
                     power_enforced: Some(145_000),
-                    energy: Some(3_600_000 * self.tick as u64),
-                    clk: [Some(210 + util * 25), Some(210 + util * 25), Some(14001), Some(1000)],
-                    pstate: Some(if util > 0 { 0 } else { 8 }),
-                    throttle: Some(if util == 0 { 0x1 } else { 0 }),
+                    // mJ since the driver loaded: a few hours' worth, then about a second's per sample.
+                    energy: Some(3_600_000 * [200, 950][i as usize] + [25_000, 110_000][i as usize] * self.tick as u64),
+                    clk: [Some(210 + util * 24), Some(210 + util * 24), Some(if busy { 14001 } else { 810 }), Some(1000 + util * 8)],
+                    pstate: Some(if busy { 0 } else { 8 }),
+                    throttle: Some(if util < 5 { 0x1 } else { 0 }),
                     pcie_tx: Some(util * 100),
                     pcie_rx: Some(util * 300),
-                    pcie_gen: Some(if util > 0 { 5 } else { 1 }),
+                    pcie_gen: Some(if busy { 5 } else { 1 }),
                     pcie_width: Some(16),
                     persistence: Some(false),
                     compute_mode: Some("Default"),
                     gpm: [Some(util as f32), Some(util as f32 * 0.8), Some(util as f32 * 0.5), Some(util as f32 * 0.3), Some(util as f32 * 0.4), Some(util as f32 * 0.6), Some(0.0), Some(0.0), Some(1.0)],
                     held: [Some(self.tick as u64 * 100_000_000), Some(0), Some(0), Some(0), Some(self.tick as u64 * 500_000_000), Some(0)],
-                    procs: vec![Proc {
-                        pid: 1000 + i,
-                        name: if i == 0 { "Xorg".into() } else { "python3".into() },
-                        cmd: if i == 0 { "/usr/lib/xorg/Xorg :0".into() } else { "python3 train.py".into() },
-                        user: "ada".into(),
-                        kind: if i == 0 { "G" } else { "C" },
-                        mem: Some((1 + i as u64 * 14) << 30),
-                        sm: Some(util),
-                        ..Default::default()
-                    }],
+                    procs,
                     ..Default::default()
                 }
             })

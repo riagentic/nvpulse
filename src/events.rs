@@ -89,8 +89,24 @@ pub fn read_kernel_log() -> Result<Vec<GpuEvent>, String> {
     if aio::paths::in_sandbox() {
         return Ok(vec![]); // a test reads no host log
     }
+    if crate::probe::DEMO.load(std::sync::atomic::Ordering::Relaxed) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        return Ok(demo_log(now));
+    }
     let out = std::process::Command::new(JOURNAL[0]).args(&JOURNAL[1..]).output().map_err(|e| format!("journalctl: {e}"))?;
     journal_said(out.status.code(), &String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr))
+}
+
+/// The demo's kernel log (the simulated GPUs' buses), `now` in epoch seconds:
+/// never this machine's own.
+pub fn demo_log(now: u64) -> Vec<GpuEvent> {
+    // The demo's finished job (pid 990) ended on a page fault 5 h ago.
+    let lines = [
+        (5 * 3600 + 1, "0000:02:00): 31, pid=990, name=python3, MMU Fault: ENGINE GRAPHICS"),
+        (5 * 3600, "0000:02:00): 43, pid=990, name=python3, Ch 00000010"),
+        (6 * 86400, "0000:01:00): 13, pid=1337, name=blender, Graphics Exception"),
+    ];
+    kernel_events(&lines.map(|(ago, l)| format!("{}.000000 demo kernel: NVRM: Xid (PCI:{l}", now.saturating_sub(ago))).join("\n"))
 }
 
 /// What journalctl's answer means. Exit 1 with nothing said: no match. A
@@ -198,6 +214,13 @@ mod tests {
         let e = |at: i64, gpu: &str, source: &'static str| GpuEvent { at, gpu: gpu.into(), kind: "Xid 79".into(), code: Some(79), said: String::new(), source };
         let v = merge(vec![e(10_000, "00000000:01:00.0", "live")], vec![e(9_000, "0000:01:00", "kernel log"), e(1_000, "0000:01:00", "kernel log")]);
         assert_eq!(v.iter().map(|x| (x.at, x.source)).collect::<Vec<_>>(), [(10_000, "live"), (1_000, "kernel log")]);
+    }
+
+    #[test]
+    fn the_demo_log_is_made_up_and_parses() {
+        let v = demo_log(1_800_000_000);
+        assert_eq!(v.iter().map(|e| e.code).collect::<Vec<_>>(), [Some(43), Some(31), Some(13)], "newest first: the reset after the fault");
+        assert!(v.iter().all(|e| e.gpu.starts_with("0000:0") && e.at < 1_800_000_000_000));
     }
 
     #[test]

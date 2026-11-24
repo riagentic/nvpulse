@@ -5,6 +5,16 @@ Every number the driver gives, live and charted, and the settings that change it
 An [aio-rs](https://github.com/riagentic/aio-rs) desktop app: Rust reads the driver (NVML), the
 window is the shared Electron runtime.
 
+![Overview: a GPU's gauges and live charts](docs/shots/overview.png)
+
+| CUDA: what each app is made of | Performance: what limits the clocks |
+|---|---|
+| ![CUDA page](docs/shots/cuda.png) | ![Performance page](docs/shots/performance.png) |
+| **Tuning: profiles and limits** | **Events: driver errors, explained** |
+| ![Tuning page](docs/shots/tuning.png) | ![Events page](docs/shots/events.png) |
+
+<sub>Screenshots of the built-in demo: simulated GPUs, no real data.</sub>
+
 ## Pages
 
 | Page | Shows |

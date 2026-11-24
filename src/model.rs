@@ -280,8 +280,12 @@ pub fn rate(kbs: u32) -> String {
     }
 }
 
+/// Watts: a tenth below 100 W, whole above (a tenth of 300 W is noise, and too wide for a gauge).
 pub fn watts(mw: u32) -> String {
-    format!("{:.1} W", mw as f64 / 1000.0)
+    match mw {
+        ..99_950 => format!("{:.1} W", mw as f64 / 1000.0),
+        _ => format!("{:.0} W", mw as f64 / 1000.0),
+    }
 }
 
 pub fn temp(c: u32, fahrenheit: bool) -> String {
@@ -645,6 +649,7 @@ mod tests {
         assert_eq!(rate(1_500), "1.5 MB/s");
         assert_eq!(rate(2_500_000), "2.50 GB/s");
         assert_eq!(watts(51_234), "51.2 W");
+        assert_eq!((watts(99_949), watts(99_950), watts(132_450)), ("99.9 W".into(), "100 W".into(), "132 W".into()));
         assert_eq!(temp(100, true), "212°F");
         assert_eq!(temp(58, false), "58°C");
         assert_eq!(energy(3_600_000), "1.0 Wh");

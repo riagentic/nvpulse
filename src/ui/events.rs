@@ -53,7 +53,7 @@ pub fn Events(g: u32) -> View {
                 p { class: "empty", "data-t": "no-events", "No GPU errors: the kernel log has no Xid reports, and none came in since the app started. 👍" }
             } else {
                 div { class: "table-wrap",
-                    table { class: "procs", "data-t": "events",
+                    table { class: "procs events", "data-t": "events",
                         thead { tr { th { "When" } th { "GPU" } th { "Error" } th { "What it means" } th { "Driver said" } th { "From" } } }
                         tbody {
                             for (i, e) in rows.get().into_iter().enumerate() {

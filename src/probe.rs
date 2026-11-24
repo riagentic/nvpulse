@@ -1,6 +1,6 @@
 //! Where the numbers come from: NVML (the driver's own library, loaded at
 //! run time) on a real machine, a simulated pair of GPUs in tests.
-use crate::model::{Info, Proc, Sample, System};
+use crate::model::{Info, Job, Jobs, Proc, Sample, System};
 
 /// A source of GPU readings.
 pub trait Probe: Send {
@@ -8,6 +8,15 @@ pub trait Probe: Send {
     fn infos(&self) -> Vec<Info>;
     /// One sample per GPU, stamped `now` (ms since the epoch).
     fn sample(&mut self, now: i64) -> Vec<Sample>;
+    /// GPU `g`'s accounting and its jobs.
+    fn jobs(&mut self, g: u32) -> Jobs;
+    /// App `pid`'s CUDA side (its libraries and settings).
+    fn inside(&self, pid: u32) -> crate::cuda::Inside {
+        #[cfg(not(target_arch = "wasm32"))]
+        return crate::cuda::read(pid);
+        #[cfg(target_arch = "wasm32")]
+        crate::cuda::Inside::default()
+    }
 }
 
 /// Simulated GPUs are shown in place of real ones (asked for, or a test).
@@ -41,6 +50,35 @@ pub struct Sim {
 }
 
 impl Probe for Sim {
+    fn jobs(&mut self, g: u32) -> Jobs {
+        let gib = 1u64 << 30;
+        let list = match g {
+            0 => vec![],
+            _ => vec![
+                Job { pid: 1001, running: true, start: 1_700_000_000_000, gpu: Some(40), mem: Some(20), peak: Some(15 * gib), ..Default::default() },
+                Job { pid: 990, start: 1_699_999_000_000, ms: 600_000, gpu: Some(85), mem: Some(60), peak: Some(18 * gib), ..Default::default() },
+            ],
+        };
+        Jobs { on: Some(g != 0), list }
+    }
+
+    fn inside(&self, pid: u32) -> crate::cuda::Inside {
+        use crate::cuda::{Inside, LIBS, Lib};
+        let lib = |stem: &str, v: Option<&str>| {
+            let k = LIBS.iter().find(|k| k.0 == stem).expect("a known library");
+            Lib { name: k.1, what: k.2, version: v.map(String::from) }
+        };
+        match pid {
+            1001 => Inside {
+                runtime: Some("12.8.90".into()),
+                libs: vec![lib("libcudart", Some("12.8.90")), lib("libcuda", Some("595.99.02")), lib("libcublas", Some("12.8.5.5")), lib("libtorch_cuda", None)],
+                env: vec![("CUDA_VISIBLE_DEVICES".into(), "1".into())],
+                error: None,
+            },
+            _ => Inside { error: Some("another user's app: only what the driver says".into()), ..Default::default() },
+        }
+    }
+
     fn system(&self) -> System {
         System { driver: "595.99.02".into(), cuda: "13.2".into(), nvml: "13.595.99".into(), error: None }
     }
@@ -165,6 +203,9 @@ pub(crate) mod nv {
         fn sample(&mut self, _: i64) -> Vec<Sample> {
             vec![]
         }
+        fn jobs(&mut self, _: u32) -> Jobs {
+            Jobs::default()
+        }
     }
 
     /// A GPM sample and when it was taken.
@@ -210,6 +251,31 @@ pub(crate) mod nv {
     }
 
     impl Probe for Nv {
+        fn jobs(&mut self, g: u32) -> Jobs {
+            let Some(d) = self.dev(g) else { return Jobs::default() };
+            let on = d.is_accounting_enabled().ok();
+            let mut pids = if on == Some(true) { d.accounting_pids().unwrap_or_default() } else { vec![] };
+            pids.sort_unstable();
+            pids.dedup();
+            let mut list: Vec<Job> = pids
+                .into_iter()
+                .filter_map(|pid| {
+                    let s = d.accounting_stats_for(pid).ok()?;
+                    Some(Job {
+                        pid,
+                        running: s.is_running,
+                        start: (s.start_time / 1000) as i64,
+                        ms: s.time,
+                        gpu: s.gpu_utilization,
+                        mem: s.memory_utilization,
+                        peak: s.max_memory_usage,
+                    })
+                })
+                .collect();
+            list.sort_by_key(|j| std::cmp::Reverse(j.start));
+            Jobs { on, list }
+        }
+
         fn system(&self) -> System {
             let cuda = self.nvml.sys_cuda_driver_version().ok().map(|v| {
                 format!("{}.{}", nvml_wrapper::cuda_driver_version_major(v), nvml_wrapper::cuda_driver_version_minor(v))

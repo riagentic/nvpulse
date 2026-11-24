@@ -161,6 +161,8 @@ fn apply(uuid: &str, ops: &[Op], set: bool) -> Result<Vec<String>, String> {
                     None => d.set_default_fan_speed(f),
                 }),
                 Op::Offsets(g, m) => d.set_gpc_clock_vf_offset(g).and_then(|()| d.set_mem_clock_vf_offset(m)),
+                Op::Accounting(on) => d.set_accounting(on),
+                Op::ClearJobs => d.clear_accounting_pids(),
             };
             r.map_err(|e| e.to_string())
         });

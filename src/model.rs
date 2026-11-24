@@ -78,6 +78,36 @@ pub struct Proc {
     pub dec: Option<u32>,
 }
 
+/// One app's run on a GPU, as accounting mode keeps it (also after it ended).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Job {
+    pub pid: u32,
+    pub running: bool,
+    /// ms since the epoch.
+    pub start: i64,
+    /// How long it ran, ms (finished jobs; running: 0).
+    pub ms: u64,
+    /// Average GPU and memory-controller load over its life, %.
+    pub gpu: Option<u32>,
+    pub mem: Option<u32>,
+    /// The most VRAM it held, bytes.
+    pub peak: Option<u64>,
+}
+
+impl Job {
+    /// How long it ran, or has run so far (ms).
+    pub fn ran(&self, now: i64) -> u64 {
+        if self.running { (now - self.start).max(0) as u64 } else { self.ms }
+    }
+}
+
+/// A GPU's accounting: on, off or not supported (`None`), and its jobs, newest first.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Jobs {
+    pub on: Option<bool>,
+    pub list: Vec<Job>,
+}
+
 /// What a GPU does now: read every tick. `None`: the GPU can't tell.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sample {
@@ -532,6 +562,14 @@ pub fn path(v: &[f32], top: f32, w: f32, h: f32, area: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_job_runs_until_now_or_for_what_it_ran() {
+        let j = Job { start: 1_000, ms: 500, ..Default::default() };
+        assert_eq!(j.ran(9_000), 500, "finished: its own time");
+        assert_eq!(Job { running: true, ..j }.ran(9_000), 8_000, "running: so far");
+    }
+
 
     #[test]
     fn energy_costs_at_the_price_set() {

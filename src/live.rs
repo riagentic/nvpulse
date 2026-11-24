@@ -63,6 +63,13 @@ fn take(got: Vec<Sample>, keep: usize) {
     if prefs.notify {
         new.into_iter().for_each(notify);
     }
+    {
+        let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+        got.iter().flat_map(|s| &s.procs).for_each(|p| _ = names.insert(p.pid, p.name.clone()));
+        if names.len() > 10_000 {
+            names.clear(); // pids wrap; a long run forgets the oldest names
+        }
+    }
     tray_text(&got);
     let gpus: Vec<String> = INFOS.with(|i| i.iter().map(|g| g.uuid.clone()).collect());
     let done = ROLLUP.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).add(&gpus, &got);
@@ -172,6 +179,28 @@ pub fn start_demo() {
     INFOS.set(p.infos());
     take(p.sample(now_ms()), crate::prefs::prefs().keep());
     SYSTEM.set(p.system());
+}
+
+/// GPU `g`'s accounting and jobs, read off the UI thread.
+pub async fn jobs(g: u32) -> crate::model::Jobs {
+    aio::rt().spawn_blocking(move || PROBE.lock().unwrap_or_else(|e| e.into_inner()).jobs(g)).await.unwrap_or_default()
+}
+
+/// Each app's CUDA side, read off the UI thread.
+pub async fn inside(pids: Vec<u32>) -> Vec<(u32, crate::cuda::Inside)> {
+    let read = move || {
+        let p = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+        pids.into_iter().map(|pid| (pid, p.inside(pid))).collect()
+    };
+    aio::rt().spawn_blocking(read).await.unwrap_or_default()
+}
+
+/// App names seen while sampling, by pid: a finished job keeps its name.
+static NAMES: Mutex<std::collections::BTreeMap<u32, String>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// App `pid`'s name, as last seen.
+pub fn name_of(pid: u32) -> Option<String> {
+    NAMES.lock().unwrap_or_else(|e| e.into_inner()).get(&pid).cloned()
 }
 
 /// Simulated GPUs are shown.

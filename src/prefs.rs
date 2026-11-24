@@ -7,6 +7,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("overview", "Overview"),
     ("memory", "Memory"),
     ("processes", "Processes"),
+    ("cuda", "CUDA"),
     ("performance", "Performance"),
     ("thermals", "Thermals"),
     ("hardware", "Hardware"),

@@ -141,6 +141,10 @@ b, strong, .num, td, dd { font-variant-numeric: tabular-nums; }
 .chip { font: 600 11.5px var(--mono); padding: 4px 9px; border-radius: 99px; background: var(--panel); border: 1px solid var(--line); white-space: nowrap; }
 .chip.t-ok, .chip.t-warn, .chip.t-bad, .chip.t-info { color: var(--tone); border-color: color-mix(in srgb, var(--tone) 45%, var(--line)); background: color-mix(in srgb, var(--tone) 10%, var(--panel)); }
 .chip.small { padding: 1px 7px; font-size: 10.5px; }
+.chips.left { justify-content: flex-start; }
+.procs.cuda td { vertical-align: top; }
+.procs.cuda .chip { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+.acct-off { display: grid; gap: 10px; }
 .alert { border-radius: 12px; padding: 10px 14px; margin: 0 0 12px; border: 1px solid color-mix(in srgb, var(--tone) 50%, var(--line)); background: color-mix(in srgb, var(--tone) 10%, var(--panel)); }
 .alert b { color: var(--tone); }
 

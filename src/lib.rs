@@ -2,6 +2,7 @@
 //! and explained, and the settings that change it.
 pub mod archive;
 pub mod boot;
+pub mod cuda;
 pub mod events;
 pub mod helper;
 pub mod live;

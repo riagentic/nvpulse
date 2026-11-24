@@ -11,6 +11,7 @@ window is the shared Electron runtime.
 | Overview | gauges (load, VRAM, temperature, power, fan, clock), six live charts, busiest processes |
 | Memory | VRAM map by owner (each process, driver reserve, unattributed, free), BAR1, ECC, history |
 | Processes | every GPU process: VRAM, SM / memory / encoder / decoder share, user, command; sort, search, end |
+| CUDA | each CUDA app's runtime version (checked against the driver), GPU libraries (cuBLAS, cuDNN, TensorRT, PyTorch, ggml…) and CUDA settings, read from `/proc`; accounting mode: every app's run, finished ones too (start, duration, average load, peak VRAM) |
 | Performance | clocks vs max, P-state, every clock-limit reason, time held back per reason, GPM counters (SM activity / occupancy, tensor cores, memory bandwidth, FP32/16/64, integer), power, PCIe, video engines |
 | Thermals | temperature against slowdown / shutdown / your alert, each fan's % and RPM |
 | Hardware | every static fact (IDs, firmware, limits, PCI, supported clocks); copy as text |
@@ -20,7 +21,7 @@ window is the shared Electron runtime.
 
 All GPUs: every GPU side by side, totals and per-GPU charts.
 
-Keys: `1`–`9` pages · `0` all GPUs · `[` `]` GPU · `Space` pause · `,` settings.
+Keys: `1`–`9` the first nine pages · `0` all GPUs · `[` `]` GPU · `Space` pause · `,` settings.
 
 ## Notes
 

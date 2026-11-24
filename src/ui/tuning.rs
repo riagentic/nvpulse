@@ -19,7 +19,7 @@ fn uuid(g: u32) -> String {
 }
 
 /// Check `op`, run it off the UI thread, say how it went and log it.
-fn apply(g: u32, op: Op) {
+pub(super) fn apply(g: u32, op: Op) {
     apply_all(g, vec![op], None);
 }
 
@@ -67,7 +67,7 @@ fn run(g: u32, what: String, job: impl FnOnce() -> Result<String, String> + Send
 
 /// The command a change runs, as typed.
 #[component]
-fn Cmd(g: u32, op: Prop<Op>) -> View {
+pub(super) fn Cmd(g: u32, op: Prop<Op>) -> View {
     rsx! {
         code { class: "cmd-line", {tune::shell_line(&uuid(g), &[op.get()])} }
     }

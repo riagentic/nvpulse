@@ -1,4 +1,5 @@
 //! The window: GPUs on the left, the chosen GPU's page on the right.
+mod cuda;
 mod events;
 mod fleet;
 mod hardware;
@@ -215,7 +216,8 @@ fn Page(g: u32, page: String) -> View {
                     class: if page == *id { "tab on" } else { "tab" },
                     "aria-selected": "{page == *id}",
                     onclick: move |_| _ = act!(show(g, id.to_string())),
-                    "{label}" kbd { "{i + 1}" }
+                    "{label}"
+                    if i < 9 { kbd { "{i + 1}" } }
                 }
             }
         }
@@ -223,6 +225,7 @@ fn Page(g: u32, page: String) -> View {
             {match page.as_str() {
                 "memory" => rsx! { memory::Memory { g } },
                 "processes" => rsx! { processes::Processes { g } },
+                "cuda" => rsx! { cuda::Cuda { g } },
                 "performance" => rsx! { performance::Performance { g } },
                 "thermals" => rsx! { thermals::Thermals { g } },
                 "hardware" => rsx! { hardware::Hardware { g } },
@@ -362,8 +365,8 @@ mod tests {
         assert!(ui.present("page-memory"), "2: Memory");
         ui.press("tab-memory", "0");
         assert!(ui.present("page-fleet"), "0: all GPUs");
-        ui.press("fleet", "7");
-        assert!(ui.present("page-tuning"), "7: Tuning");
+        ui.press("fleet", "8");
+        assert!(ui.present("page-tuning"), "8: Tuning");
         ui.type_text("profile-name", "Night 2");
         ui.press("profile-name", "3");
         assert!(ui.present("page-tuning"), "keys typed into a box stay in it");
@@ -384,6 +387,26 @@ mod tests {
         assert!(ui.text("profiles").contains("Night"));
         assert_eq!(ui.value("profile-name"), "", "the box clears");
         ui.click("preset-Quiet");
+        ui.expect_cell(&Ui, "a demo GPU: nothing applied, nothing logged", |p| p.changes.is_empty());
+    }
+
+    #[test]
+    fn the_cuda_page_shows_what_each_app_is_made_of_and_its_runs() {
+        let mut ui = TestUi::new(App);
+        ui.click("gpu-1");
+        ui.press("gpu-1", "4");
+        assert!(ui.present("page-cuda"), "4: CUDA");
+        ui.until_contains("cuda-apps", "PyTorch");
+        let apps = ui.text("cuda-apps");
+        assert!(apps.contains("python3") && apps.contains("12.8.90") && apps.contains("CUDA_VISIBLE_DEVICES=1"), "{apps}");
+        ui.until_contains("jobs", "done");
+        assert!(ui.text("jobs").contains("python3"), "a job is named by the app seen running");
+
+        ui.click("gpu-0");
+        ui.click("tab-cuda");
+        assert!(ui.present("no-cuda"), "GPU 0 runs only graphics");
+        ui.until_contains("acct-off", "Turn on accounting");
+        ui.click("acct-on");
         ui.expect_cell(&Ui, "a demo GPU: nothing applied, nothing logged", |p| p.changes.is_empty());
     }
 

@@ -31,6 +31,10 @@ pub enum Op {
     Fan(Option<u32>),
     /// MHz offsets: graphics, memory.
     Offsets(i32, i32),
+    /// Per-app accounting (kept while the driver stays loaded).
+    Accounting(bool),
+    /// Forget the accounted apps.
+    ClearJobs,
 }
 
 pub fn compute_mode_name(m: u32) -> &'static str {
@@ -61,6 +65,8 @@ impl Op {
             Op::Fan(Some(p)) => format!("Fans fixed at {p}%"),
             Op::Fan(None) => "Fans back to automatic".into(),
             Op::Offsets(g, m) => format!("Clock offsets: graphics {g:+} MHz, memory {m:+} MHz"),
+            Op::Accounting(on) => format!("Accounting mode {}", if *on { "on" } else { "off" }),
+            Op::ClearJobs => "Accounted apps cleared".into(),
         }
     }
 
@@ -77,6 +83,8 @@ impl Op {
             Op::Fan(Some(p)) => format!("fan={p}"),
             Op::Fan(None) => "fan=auto".into(),
             Op::Offsets(g, m) => format!("offsets={g},{m}"),
+            Op::Accounting(on) => format!("accounting={}", u8::from(*on)),
+            Op::ClearJobs => "clear-jobs".into(),
         }
     }
 
@@ -95,6 +103,9 @@ impl Op {
             ("fan", "auto") => Some(Op::Fan(None)),
             ("fan", p) => p.parse().ok().map(|p| Op::Fan(Some(p))),
             ("offsets", v) => pair(v).map(|(g, m)| Op::Offsets(g, m)),
+            ("accounting", "1") => Some(Op::Accounting(true)),
+            ("accounting", "0") => Some(Op::Accounting(false)),
+            ("clear-jobs", "") => Some(Op::ClearJobs),
             _ => None,
         };
         op.ok_or_else(|| format!("not a setting: {word:?}"))
@@ -315,6 +326,9 @@ mod tests {
             Op::Fan(Some(60)),
             Op::Fan(None),
             Op::Offsets(-100, 500),
+            Op::Accounting(true),
+            Op::Accounting(false),
+            Op::ClearJobs,
         ];
         for op in all {
             assert_eq!(Op::parse(&op.arg()), Ok(op.clone()), "{}", op.arg());

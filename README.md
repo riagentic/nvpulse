@@ -73,6 +73,10 @@ No NVIDIA GPU here? The start screen offers a demo with two simulated GPUs, or s
 Settings → "Electricity price, a kWh" (and a currency) shows what the energy costs: since the
 driver loaded (Performance, All GPUs) and over a History range.
 
+## License
+
+MIT: see [LICENSE](LICENSE).
+
 ## Trademarks
 
 NVIDIA, CUDA and GeForce are trademarks of NVIDIA Corporation. This project is not affiliated

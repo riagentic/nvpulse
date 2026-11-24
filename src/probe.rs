@@ -22,7 +22,7 @@ pub trait Probe: Send {
 /// Simulated GPUs are shown in place of real ones (asked for, or a test).
 pub static DEMO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Set (to anything) to start on the simulated GPUs.
-pub const DEMO_ENV: &str = "GPU_PULSE_DEMO";
+pub const DEMO_ENV: &str = "NVSCOPE_DEMO";
 
 /// The simulated GPUs, and `DEMO` set.
 pub fn demo() -> Box<dyn Probe> {

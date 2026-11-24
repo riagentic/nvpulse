@@ -1,24 +1,24 @@
 //! Settings applied at every boot: a root-owned copy of the binary, a
 //! root-owned list of `<uuid> <op>…` lines and a systemd unit that runs
-//! `gpu-pulse --boot`. A crash guard: a marker set while applying and for
+//! `nvscope --boot`. A crash guard: a marker set while applying and for
 //! two minutes after; found at the next boot, the boot settings are
 //! skipped (and stay skipped) until they are saved again.
 use crate::tune::Op;
 
-pub const BIN: &str = "/usr/local/libexec/gpu-pulse/gpu-pulse";
-pub const CONF: &str = "/etc/gpu-pulse/boot.conf";
-pub const UNIT: &str = "/etc/systemd/system/gpu-pulse-boot.service";
-pub const UNIT_NAME: &str = "gpu-pulse-boot.service";
+pub const BIN: &str = "/usr/local/libexec/nvscope/nvscope";
+pub const CONF: &str = "/etc/nvscope/boot.conf";
+pub const UNIT: &str = "/etc/systemd/system/nvscope-boot.service";
+pub const UNIT_NAME: &str = "nvscope-boot.service";
 /// Set while applying and for `SETTLE` after; still there at boot: the last one crashed.
-pub const MARK: &str = "/var/lib/gpu-pulse/applying";
+pub const MARK: &str = "/var/lib/nvscope/applying";
 /// Set when a boot skipped the settings; cleared by saving them again.
-pub const SKIPPED: &str = "/var/lib/gpu-pulse/skipped";
+pub const SKIPPED: &str = "/var/lib/nvscope/skipped";
 pub const SETTLE: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// The systemd unit.
 pub fn unit() -> String {
     format!(
-        "[Unit]\nDescription=GPU Pulse: apply saved GPU settings\nWants=nvidia-persistenced.service\nAfter=systemd-modules-load.service nvidia-persistenced.service\n\n\
+        "[Unit]\nDescription=nvscope: apply saved GPU settings\nWants=nvidia-persistenced.service\nAfter=systemd-modules-load.service nvidia-persistenced.service\n\n\
          [Service]\nType=simple\nExecStart={BIN} --boot\n\n[Install]\nWantedBy=multi-user.target\n"
     )
 }
@@ -42,7 +42,7 @@ pub fn set(conf: &str, uuid: &str, ops: &[Op]) -> String {
     if !ops.is_empty() {
         out.push(line(uuid, ops));
     }
-    let mut text = "# GPU Pulse: applied at boot by gpu-pulse-boot.service. One GPU a line.\n".to_string();
+    let mut text = "# nvscope: applied at boot by nvscope-boot.service. One GPU a line.\n".to_string();
     out.iter().for_each(|l| text.push_str(&format!("{l}\n")));
     text
 }

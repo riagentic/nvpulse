@@ -1,6 +1,7 @@
-# GPU Pulse
+# nvscope
 
-Every number an NVIDIA GPU gives on Linux, live and charted, and the settings that change it.
+All-in-one NVIDIA GPU monitor and tuner for Linux: see everything your GPU is doing, and why.
+Every number the driver gives, live and charted, and the settings that change it.
 An [aio-rs](https://github.com/riagentic/aio-rs) desktop app: Rust reads the driver (NVML), the
 window is the shared Electron runtime.
 
@@ -30,27 +31,27 @@ Keys: `1`–`9` the first nine pages · `0` all GPUs · `[` `]` GPU · `Space` p
 
 - VRAM *contents* are private to each process; the map shows who owns what, the deepest view the driver gives.
 - Every change runs the app's own binary as root through `pkexec` (the desktop asks for the
-  password): `gpu-pulse --apply <GPU-UUID> power-limit=120 fan=60 …`. It parses only known
+  password): `nvscope --apply <GPU-UUID> power-limit=120 fan=60 …`. It parses only known
   settings, checks each against the GPU's own limits and applies it through NVML: X11 or
   Wayland, no Coolbits, no other tool.
 - Needs the NVIDIA driver (`libnvidia-ml.so.1`). No driver: the app says so.
 
 ## Develop
 
-    ax dev gpu-pulse      # run, hot-patched
-    ax test gpu-pulse     # tests (simulated GPUs)
+    ax dev nvscope      # run, hot-patched
+    ax test nvscope     # tests (simulated GPUs)
     ax lint            # checks + clippy
-    ax build gpu-pulse    # installable app in dist/
+    ax build nvscope    # installable app in dist/
 
 ## At boot
 
 "At boot" saves a GPU's settings for every start. It writes, as root:
 
-- `/usr/local/libexec/gpu-pulse/gpu-pulse`: a copy of the program
-- `/etc/gpu-pulse/boot.conf`: one `<GPU UUID> <setting>…` line per GPU
-- `/etc/systemd/system/gpu-pulse-boot.service`: runs `gpu-pulse --boot`
+- `/usr/local/libexec/nvscope/nvscope`: a copy of the program
+- `/etc/nvscope/boot.conf`: one `<GPU UUID> <setting>…` line per GPU
+- `/etc/systemd/system/nvscope-boot.service`: runs `nvscope --boot`
 
-Crash guard: a marker in `/var/lib/gpu-pulse/` stays while settings are applied and for two
+Crash guard: a marker in `/var/lib/nvscope/` stays while settings are applied and for two
 minutes after. If a boot finds it, the last boot ended within those two minutes (a crash, a
 hang, or a restart that quick): the settings are skipped until you save them again, and the
 Tuning page says so. "Stop applying at boot" removes all four.
@@ -64,10 +65,14 @@ and the copy keeps applying them at every boot.
 ## Demo
 
 No NVIDIA GPU here? The start screen offers a demo with two simulated GPUs, or start it with
-`GPU_PULSE_DEMO=1 gpu-pulse`. A "Demo" tag shows, and Tuning changes nothing.
+`NVSCOPE_DEMO=1 nvscope`. A "Demo" tag shows, and Tuning changes nothing.
 
 ## Energy cost
 
 Settings → "Electricity price, a kWh" (and a currency) shows what the energy costs: since the
 driver loaded (Performance, All GPUs) and over a History range.
 
+## Trademarks
+
+NVIDIA, CUDA and GeForce are trademarks of NVIDIA Corporation. This project is not affiliated
+with or endorsed by NVIDIA.

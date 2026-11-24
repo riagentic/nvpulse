@@ -411,26 +411,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gpu-pulse"
-version = "0.1.0"
-dependencies = [
- "aio-rs",
- "aio-rs-shell",
- "chrono",
- "nvml-wrapper",
- "nvml-wrapper-sys",
-]
-
-[[package]]
-name = "gpu-pulse-app"
-version = "0.1.0"
-dependencies = [
- "aio-rs",
- "aio-rs-shell",
- "gpu-pulse",
-]
-
-[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -664,6 +644,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d2079f4c9b6d2170bfb71c6355734ead6c47da75c179847395c31f9f2f66ede"
 dependencies = [
  "libloading",
+]
+
+[[package]]
+name = "nvscope"
+version = "0.1.0"
+dependencies = [
+ "aio-rs",
+ "aio-rs-shell",
+ "chrono",
+ "nvml-wrapper",
+ "nvml-wrapper-sys",
+]
+
+[[package]]
+name = "nvscope-app"
+version = "0.1.0"
+dependencies = [
+ "aio-rs",
+ "aio-rs-shell",
+ "nvscope",
 ]
 
 [[package]]

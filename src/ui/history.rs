@@ -81,7 +81,7 @@ pub fn HistoryPage(g: u32) -> View {
         }
         if count() < 2 {
             p { class: "empty", "data-t": "no-history",
-                "The history fills in as GPU Pulse runs: one row of averages a minute, kept 30 days. Leave it in the tray to record." }
+                "The history fills in as nvscope runs: one row of averages a minute, kept 30 days. Leave it in the tray to record." }
         } else {
             div { class: "charts",
                 Chart { g, archive: true, title: "GPU load", unit: "%", top: Some(100.0f32), lines: vec![line(M::Gpu, "GPU", "--c1"), line(M::SmActive, "SM activity", "--c6"), line(M::MemCtl, "Memory ctl", "--c2")] }

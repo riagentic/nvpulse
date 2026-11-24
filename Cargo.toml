@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 
 [package]
-name = "gpu-pulse"
+name = "nvscope"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true

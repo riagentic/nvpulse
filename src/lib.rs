@@ -1,4 +1,4 @@
-//! GPU Pulse: every number an NVIDIA GPU gives on Linux, live, charted
+//! nvscope: every number an NVIDIA GPU gives on Linux, live, charted
 //! and explained, and the settings that change it.
 pub mod archive;
 pub mod boot;

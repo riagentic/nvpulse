@@ -1,8 +1,8 @@
 # aio.toml: the app's one config file, with the settings to look at first.
 # Every setting and its default: https://github.com/riagentic/aio-rs/blob/v0.4.1/docs/reference/aio-toml.md
 [app]
-id = "gpu-pulse"          # its data's home: never change it once it ran
-name = "GPU Pulse"
+id = "nvscope"          # its data's home: never change it once it ran
+name = "nvscope"
 mode = "standalone"         # standalone | client-server | client | server | cli
 version = "0.1"         # major.minor: ax numbers builds from git (0.1.<commit count>)
 lang = "en"             # the page's language, <html lang>

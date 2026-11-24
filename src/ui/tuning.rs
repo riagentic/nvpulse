@@ -115,7 +115,7 @@ pub fn Tuning(g: u32) -> View {
         div { class: "alert t-info",
             b { "Careful: " }
             "these change how the GPU runs until the driver reloads or the machine reboots. "
-            "They need administrator rights: your desktop asks for your password, then GPU Pulse applies the change through the driver."
+            "They need administrator rights: your desktop asks for your password, then nvscope applies the change through the driver."
         }
         div { class: "tune-grid",
             Panel { title: "Power limit",

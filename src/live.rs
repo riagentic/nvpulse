@@ -122,7 +122,7 @@ fn tray_text(now: &[Sample]) {
         .join("\n");
     let mut last = TOOLTIP.lock().unwrap_or_else(|e| e.into_inner());
     if *last != text && !aio::paths::in_sandbox() {
-        aio_shell::desktop::tooltip(&format!("GPU Pulse\n{text}"));
+        aio_shell::desktop::tooltip(&format!("nvscope\n{text}"));
         *last = text;
     }
 }

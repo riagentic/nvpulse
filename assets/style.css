@@ -1,4 +1,4 @@
-/* GPU Pulse. Light tokens first; the dark block wins when the app is dark
+/* nvscope. Light tokens first; the dark block wins when the app is dark
    (aio rewrites the media query to the theme the person picked). */
 :root {
   --bg: #f3f5f8;

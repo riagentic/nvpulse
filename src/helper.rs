@@ -1,4 +1,4 @@
-//! The root side: `gpu-pulse --apply <uuid> <op>…`, started by the app
+//! The root side: `nvscope --apply <uuid> <op>…`, started by the app
 //! through `pkexec`. It trusts nothing it is given: it parses the words,
 //! finds the GPU by UUID, checks every op against what that GPU reports
 //! and applies them through NVML. One line per op on stdout; exit 1 if any
@@ -30,12 +30,12 @@ pub fn main(args: &[String]) -> i32 {
     let target = match parsed {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("gpu-pulse {flag}: {e}");
+            eprintln!("nvscope {flag}: {e}");
             return 2;
         }
     };
     if !is_root() {
-        eprintln!("gpu-pulse {flag}: needs root (run it through pkexec or sudo)");
+        eprintln!("nvscope {flag}: needs root (run it through pkexec or sudo)");
         return 2;
     }
     let done = match (flag, target) {
@@ -49,7 +49,7 @@ pub fn main(args: &[String]) -> i32 {
             i32::from(lines.iter().any(|l| l.starts_with("failed")))
         }
         Err(e) => {
-            eprintln!("gpu-pulse {flag}: {e}");
+            eprintln!("nvscope {flag}: {e}");
             1
         }
     }

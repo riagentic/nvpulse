@@ -45,16 +45,17 @@ Keys: `1`–`9` the first nine pages · `0` all GPUs · `[` `]` GPU · `Space` p
 
 ## At boot
 
-"At boot" saves a GPU's settings for every start. It writes, as root:
+The app keeps everything in its own data folder. Only "At boot" writes outside it, as root,
+since a boot service may only run root-owned files:
 
 - `/usr/local/libexec/nvscope/nvscope`: a copy of the program
-- `/etc/nvscope/boot.conf`: one `<GPU UUID> <setting>…` line per GPU
+- `/var/lib/nvscope/`: `boot.conf` (one `<GPU UUID> <setting>…` line per GPU) and the crash marker
 - `/etc/systemd/system/nvscope-boot.service`: runs `nvscope --boot`
 
 Crash guard: a marker in `/var/lib/nvscope/` stays while settings are applied and for two
 minutes after. If a boot finds it, the last boot ended within those two minutes (a crash, a
 hang, or a restart that quick): the settings are skipped until you save them again, and the
-Tuning page says so. "Stop applying at boot" removes all four.
+Tuning page says so. "Stop applying at boot" removes them all.
 
 Settings other than persistence last only while the driver stays loaded: the unit starts
 `nvidia-persistenced` when it is installed; otherwise add persistence mode to the saved settings.

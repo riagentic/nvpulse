@@ -100,7 +100,7 @@ fn boot_set(uuid: &str, ops: &[Op]) -> Result<Vec<String>, String> {
         return Ok(vec!["ok: nothing is applied at boot any more".into()]);
     }
     // Root's folders, 0755 whatever the umask (and fixed when they exist).
-    for dir in [BIN, CONF, MARK].map(|p| std::path::Path::new(p).parent().unwrap_or(std::path::Path::new("/"))) {
+    for dir in [BIN, CONF].map(|p| std::path::Path::new(p).parent().unwrap_or(std::path::Path::new("/"))) {
         fs::DirBuilder::new().recursive(true).mode(0o755).create(dir).map_err(e("make the folder"))?;
         fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).map_err(e("set the folder's mode"))?;
     }

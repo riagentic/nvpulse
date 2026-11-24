@@ -1,12 +1,13 @@
-//! Settings applied at every boot: a root-owned copy of the binary, a
-//! root-owned list of `<uuid> <op>…` lines and a systemd unit that runs
-//! `nvscope --boot`. A crash guard: a marker set while applying and for
-//! two minutes after; found at the next boot, the boot settings are
+//! Settings applied at every boot, in the fewest places root needs: the
+//! program's copy in libexec (where a service may run it), its settings and
+//! crash marker in `/var/lib/nvscope` (where it may write) and the systemd
+//! unit that runs `nvscope --boot`. Crash guard: a marker set while applying
+//! and for two minutes after; found at the next boot, the boot settings are
 //! skipped (and stay skipped) until they are saved again.
 use crate::tune::Op;
 
 pub const BIN: &str = "/usr/local/libexec/nvscope/nvscope";
-pub const CONF: &str = "/etc/nvscope/boot.conf";
+pub const CONF: &str = "/var/lib/nvscope/boot.conf";
 pub const UNIT: &str = "/etc/systemd/system/nvscope-boot.service";
 pub const UNIT_NAME: &str = "nvscope-boot.service";
 /// Set while applying and for `SETTLE` after; still there at boot: the last one crashed.

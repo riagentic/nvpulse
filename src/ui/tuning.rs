@@ -11,6 +11,11 @@ use aio::ui::prelude::*;
 
 /// A change is running (the password dialog may be open).
 static BUSY: Global<bool> = Global::new(|| false);
+/// A change is running: buttons that start another wait.
+pub(super) fn busy() -> bool {
+    BUSY.get()
+}
+
 /// What is applied at boot (read again after each change).
 static BOOT: Global<crate::boot::Status> = Global::new(crate::boot::status);
 
@@ -37,6 +42,10 @@ fn apply_all(g: u32, ops: Vec<Op>, name: Option<String>) {
 
 /// Save `ops` as GPU `g`'s boot settings (none: stop applying any).
 fn at_boot(g: u32, ops: Vec<Op>) {
+    if ops.is_empty() {
+        _ = toast("This profile has no settings this version knows: nothing saved", Tone::Error);
+        return;
+    }
     let Some(gpu) = INFOS.with(|v| v.get(g as usize).cloned()) else { return };
     let what = if ops.is_empty() { "Nothing at boot".to_string() } else { format!("At boot: {}", ops.iter().map(Op::label).collect::<Vec<_>>().join(", ")) };
     run(g, what, move || tune::boot_set(&gpu.uuid, &ops));
@@ -80,7 +89,7 @@ fn num(s: &str) -> Option<u32> {
 #[component]
 pub fn Tuning(g: u32) -> View {
     let gpu = INFOS.with(|v| v.get(g as usize).cloned()).unwrap_or_default();
-    let (pmin, pmax) = (gpu.power_min.unwrap_or(0) / 1000, gpu.power_max.unwrap_or(0) / 1000);
+    let (pmin, pmax) = tune::watt_range(&gpu).unwrap_or((0, 0));
     let watts = signal(|| at(g, |s| s.power_limit.unwrap_or(0) / 1000).unwrap_or(pmax));
     let clocks = |v: &[u32], max: Option<u32>| (v.iter().min().copied().unwrap_or(0), v.iter().max().copied().or(max).unwrap_or(0));
     let (gmin, gmax) = clocks(&gpu.gfx_clocks, gpu.max_clk[0]);
@@ -97,16 +106,10 @@ pub fn Tuning(g: u32) -> View {
     let fan = signal(move || at(g, |s| s.fan_avg().unwrap_or(fmin)).unwrap_or(fmin).max(fmin));
     let goff = signal(|| at(g, |s| s.offset[0].unwrap_or(0)).unwrap_or(0).to_string());
     let moff = signal(|| at(g, |s| s.offset[1].unwrap_or(0)).unwrap_or(0).to_string());
-    let off = move |s: Signal<String>| s.with(|v| v.trim().parse::<i32>().unwrap_or(0));
-    let busy = move || BUSY.get();
-    let lock_gpu = move || match (num(&glo.read()), num(&ghi.read())) {
-        (Some(a), Some(b)) => Op::LockGpu(a, b),
-        _ => Op::ResetGpu,
-    };
-    let lock_mem = move || match (num(&mlo.read()), num(&mhi.read())) {
-        (Some(a), Some(b)) => Op::LockMem(a, b),
-        _ => Op::ResetMem,
-    };
+    // A field that isn't a number gives no op: its button waits, nothing is guessed.
+    let offsets = move || goff.with(|g| g.trim().parse::<i32>().ok()).zip(moff.with(|m| m.trim().parse::<i32>().ok())).map(|(g, m)| Op::Offsets(g, m));
+    let lock_gpu = move || num(&glo.read()).zip(num(&ghi.read())).map(|(a, b)| Op::LockGpu(a, b));
+    let lock_mem = move || num(&mlo.read()).zip(num(&mhi.read())).map(|(a, b)| Op::LockMem(a, b));
     rsx! {
         Profiles { g }
         div { class: "alert t-info",
@@ -129,7 +132,7 @@ pub fn Tuning(g: u32) -> View {
                         onclick: move |_| apply(g, Op::PowerLimit(watts.get())), "Apply" }
                     button { class: "btn", disabled: busy() || gpu.power_default.is_none(),
                         onclick: move |_| {
-                            let d = info(g, |i| i.power_default.unwrap_or(0) / 1000).unwrap_or(0);
+                            let d = info(g, |i| i.power_default.map(|mw| (mw + 500) / 1000)).flatten().unwrap_or(pmax).clamp(pmin, pmax);
                             watts.set(d);
                             apply(g, Op::PowerLimit(d));
                         },
@@ -149,9 +152,9 @@ pub fn Tuning(g: u32) -> View {
                     label { "Lowest" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", "data-t": "gpu-lo", value: "{glo}", oninput: move |e| glo.set(e.value()) } }
                     label { "Highest" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", "data-t": "gpu-hi", value: "{ghi}", oninput: move |e| ghi.set(e.value()) } }
                 }
-                Cmd { g, op: lock_gpu() }
+                Cmd { g, op: lock_gpu().unwrap_or(Op::ResetGpu) }
                 div { class: "actions",
-                    button { class: "btn primary", disabled: busy(), onclick: move |_| apply(g, lock_gpu()), "Lock" }
+                    button { class: "btn primary", disabled: busy() || lock_gpu().is_none(), onclick: move |_| lock_gpu().into_iter().for_each(|op| apply(g, op)), "Lock" }
                     button { class: "btn", disabled: busy(), onclick: move |_| apply(g, Op::ResetGpu), "Unlock" }
                 }
             }
@@ -161,9 +164,9 @@ pub fn Tuning(g: u32) -> View {
                     label { "Lowest" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", value: "{mlo}", oninput: move |e| mlo.set(e.value()) } }
                     label { "Highest" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", value: "{mhi}", oninput: move |e| mhi.set(e.value()) } }
                 }
-                Cmd { g, op: lock_mem() }
+                Cmd { g, op: lock_mem().unwrap_or(Op::ResetMem) }
                 div { class: "actions",
-                    button { class: "btn primary", disabled: busy(), onclick: move |_| apply(g, lock_mem()), "Lock" }
+                    button { class: "btn primary", disabled: busy() || lock_mem().is_none(), onclick: move |_| lock_mem().into_iter().for_each(|op| apply(g, op)), "Lock" }
                     button { class: "btn", disabled: busy(), onclick: move |_| apply(g, Op::ResetMem), "Unlock" }
                 }
             }
@@ -200,9 +203,9 @@ pub fn Tuning(g: u32) -> View {
                     label { "Graphics (MHz)" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", step: "15", value: "{goff}", oninput: move |e| goff.set(e.value()) } }
                     label { "Memory (MHz)" input { onkeydown: |e| aio::kit::field_key(&e), r#type: "number", step: "50", value: "{moff}", oninput: move |e| moff.set(e.value()) } }
                 }
-                Cmd { g, op: Op::Offsets(off(goff), off(moff)) }
+                Cmd { g, op: offsets().unwrap_or(Op::Offsets(0, 0)) }
                 div { class: "actions",
-                    button { class: "btn primary", disabled: busy(), onclick: move |_| apply(g, Op::Offsets(off(goff), off(moff))), "Apply" }
+                    button { class: "btn primary", disabled: busy() || offsets().is_none(), onclick: move |_| offsets().into_iter().for_each(|op| apply(g, op)), "Apply" }
                     button { class: "btn", disabled: busy(), onclick: move |_| { goff.set("0".into()); moff.set("0".into()); apply(g, Op::Offsets(0, 0)) }, "Reset to 0" }
                 }
             }
@@ -264,7 +267,6 @@ fn Profiles(g: u32) -> View {
     let id = gpu.uuid.clone();
     let boot = memo(move || BOOT.with(|b| b.entries.iter().find(|(u, _)| *u == id).map(|(_, o)| o.clone())));
     let id = gpu.uuid.clone();
-    let busy = move || BUSY.get();
     rsx! {
         section { class: "panel",
             header { h3 { "Profiles" } }

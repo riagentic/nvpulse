@@ -85,12 +85,15 @@ pub fn groups(i: &Info, s: &Sample, sys: &System) -> Vec<(&'static str, Rows)> {
     ]
 }
 
-/// The groups as plain text, for a bug report or a forum post.
+/// Rows that name this one card, left out of a report meant for others.
+const PRIVATE: [&str; 2] = ["UUID", "Serial"];
+
+/// The groups as plain text, for a bug report or a forum post (without the card's serial and UUID).
 pub fn report(groups: &[(&'static str, Rows)]) -> String {
     let mut out = String::new();
     for (name, rows) in groups {
         out.push_str(&format!("## {name}\n"));
-        for (k, v) in rows {
+        for (k, v) in rows.iter().filter(|(k, _)| !PRIVATE.contains(k)) {
             out.push_str(&format!("{k:<28} {v}\n"));
         }
         out.push('\n');
@@ -136,7 +139,8 @@ mod tests {
         let r = report(&g);
         assert!(r.starts_with("## Identity\nName                         GPU\n"));
         assert!(r.contains("CUDA cores                   8960"));
-        assert!(r.contains("Serial                       —"), "unknown shows as a dash");
+        assert!(r.contains("Brand                        —"), "unknown shows as a dash");
+        assert!(!r.contains("Serial") && !r.contains("UUID"), "nothing that names this card");
         assert_eq!(r.matches("## ").count(), g.len());
     }
 }

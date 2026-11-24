@@ -55,8 +55,10 @@ pub const LIBS: &[(&str, &str, &str)] = &[
 /// Environment names worth showing: CUDA's own, and frameworks' GPU knobs.
 const ENV_PREFIXES: &[&str] = &["CUDA_", "PYTORCH_CUDA_", "PYTORCH_NVML_", "TF_GPU_", "TF_FORCE_GPU_", "XLA_PYTHON_CLIENT_", "NCCL_", "GGML_CUDA_"];
 const ENV_NAMES: &[&str] = &["NVIDIA_VISIBLE_DEVICES", "NVIDIA_DRIVER_CAPABILITIES"];
-/// A name with one of these could hold a secret: never shown.
-const SECRET: &[&str] = &["KEY", "TOKEN", "SECRET", "PASS", "AUTH", "CRED"];
+/// A name with one of these could hold a secret, or a path or address of
+/// this machine (`CUDA_CACHE_PATH`, `NCCL_COMM_ID`): never shown.
+pub const SECRET: &[&str] = &["KEY", "TOKEN", "SECRET", "PASS", "AUTH", "CRED"];
+const PRIVATE: &[&str] = &["PATH", "DIR", "FILE", "HOST", "ADDR", "IFNAME", "PORT", "COMM_ID", "URL"];
 
 /// A library file's stem and version: `/x/libcudart-d0da41ae.so.11.0` → ("libcudart", "11.0").
 pub fn split_lib(path: &str) -> Option<(&str, Option<String>)> {
@@ -82,17 +84,17 @@ pub fn libs(maps: &str) -> Vec<Lib> {
     LIBS.iter().filter_map(|(stem, name, what)| found.get(stem).map(|v| Lib { name, what, version: v.clone() })).collect()
 }
 
-/// The CUDA settings in an `environ` file (NUL-separated), sorted; secrets never.
+/// The CUDA settings in an `environ` file (NUL-separated), sorted, each
+/// name once (the first, as `getenv` reads it); secrets and paths never.
 pub fn env(environ: &[u8]) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = environ
+    let mut out = std::collections::BTreeMap::new();
+    environ
         .split(|b| *b == 0)
         .filter_map(|kv| std::str::from_utf8(kv).ok()?.split_once('='))
         .filter(|(k, _)| ENV_NAMES.contains(k) || ENV_PREFIXES.iter().any(|p| k.starts_with(p)))
-        .filter(|(k, _)| !SECRET.iter().any(|s| k.contains(s)))
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-    out.sort();
-    out
+        .filter(|(k, _)| !SECRET.iter().chain(PRIVATE).any(|s| k.contains(s)))
+        .for_each(|(k, v)| _ = out.entry(k.to_string()).or_insert_with(|| v.to_string()));
+    out.into_iter().collect()
 }
 
 /// "12.8.90" and "13.2": the runtime needs at most what the driver supports.
@@ -153,7 +155,8 @@ mod tests {
 
     #[test]
     fn only_cuda_settings_and_never_secrets() {
-        let e = b"HOME=/home/a\0CUDA_VISIBLE_DEVICES=1\0NVIDIA_API_KEY=x\0CUDA_AUTH_TOKEN=y\0PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True\0\0";
+        let e = b"HOME=/home/a\0CUDA_VISIBLE_DEVICES=1\0NVIDIA_API_KEY=x\0CUDA_AUTH_TOKEN=y\0PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True\0\
+                  CUDA_CACHE_PATH=/home/a/.nv\0NCCL_COMM_ID=10.0.0.1:1234\0CUDA_VISIBLE_DEVICES=0\0\0";
         assert_eq!(env(e), [("CUDA_VISIBLE_DEVICES".into(), "1".into()), ("PYTORCH_CUDA_ALLOC_CONF".into(), "expandable_segments:True".into())]);
     }
 

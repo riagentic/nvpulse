@@ -17,8 +17,11 @@ pub static HIST: Global<Vec<History>> = Global::new(Vec::new);
 pub static ARCHIVE: Global<History> = Global::new(History::default);
 /// Paused: the readings stop moving (the sampling too).
 pub static PAUSED: Global<bool> = Global::new(|| false);
-/// Errors the driver reported while the app ran, newest first.
+/// Errors the driver reported while the app ran, newest first (the newest `MAX_EVENTS`).
 pub static LIVE_EVENTS: Global<Vec<GpuEvent>> = Global::new(Vec::new);
+const MAX_EVENTS: usize = 1_000;
+/// The watcher listens to at least one GPU (the views' copy of `LISTENING`).
+pub static WATCHING: Global<bool> = Global::new(|| false);
 /// The alerts on now (`events::alerts`' state).
 static ACTIVE: Global<BTreeSet<String>> = Global::new(BTreeSet::new);
 
@@ -30,7 +33,7 @@ static ROLLUP: Mutex<Option<crate::archive::Rollup>> = Mutex::new(None);
 /// The tray's text last set.
 static TOOLTIP: Mutex<String> = Mutex::new(String::new());
 /// The watcher thread listens (it registered with at least one GPU).
-pub static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LISTENING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// The tray's "Pause or resume" item.
 pub fn toggle_pause() {
@@ -50,19 +53,12 @@ fn take(got: Vec<Sample>, keep: usize) {
         h.iter_mut().zip(&got).for_each(|(h, s)| h.push(s, keep));
     });
     let prefs = crate::prefs::prefs();
-    let (on, mut new) = INFOS.with(|i| events::alerts(&ACTIVE.get_untracked(), &got, i, prefs.alert_temp));
+    let (on, new) = INFOS.with(|i| events::alerts(&ACTIVE.get_untracked(), &got, i, prefs.alert_temp, prefs.fahrenheit));
     ACTIVE.set(on);
-    let heard: Vec<GpuEvent> = std::mem::take(&mut *HEARD.lock().unwrap_or_else(|e| e.into_inner()));
-    for e in &heard {
-        let (what, _) = events::xid(e.code.unwrap_or(0));
-        new.push(events::Alert { tag: format!("ev:{}:{}", e.gpu, e.kind), title: format!("GPU error: {}", e.kind), body: what.into() });
-    }
-    if !heard.is_empty() {
-        LIVE_EVENTS.update(|v| heard.into_iter().for_each(|e| v.insert(0, e)));
-    }
     if prefs.notify {
         new.into_iter().for_each(notify);
     }
+    heard();
     {
         let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
         got.iter().flat_map(|s| &s.procs).for_each(|p| _ = names.insert(p.pid, p.name.clone()));
@@ -77,6 +73,29 @@ fn take(got: Vec<Sample>, keep: usize) {
         aio::rt().spawn(crate::archive::write(done));
     }
     NOW.set(got);
+}
+
+/// The errors the watcher heard since the last call: listed and notified.
+/// Runs while paused too: an error is never held back.
+fn heard() {
+    let listening = LISTENING.load(std::sync::atomic::Ordering::Relaxed);
+    if WATCHING.get_untracked() != listening {
+        WATCHING.set(listening);
+    }
+    let heard: Vec<GpuEvent> = std::mem::take(&mut *HEARD.lock().unwrap_or_else(|e| e.into_inner()));
+    if heard.is_empty() {
+        return;
+    }
+    if crate::prefs::prefs().notify {
+        for e in &heard {
+            let (what, _) = events::xid(e.code.unwrap_or(0));
+            notify(events::Alert { tag: format!("ev:{}:{}", e.gpu, e.kind), title: format!("GPU error: {}", e.kind), body: what.into() });
+        }
+    }
+    LIVE_EVENTS.update(|v| {
+        v.splice(0..0, heard.into_iter().rev());
+        v.truncate(MAX_EVENTS);
+    });
 }
 
 /// Show `a` on the desktop (nothing when there is no window: tests, a server).
@@ -94,6 +113,9 @@ fn tray_text(now: &[Sample]) {
         .iter()
         .enumerate()
         .map(|(i, s)| {
+            if s.lost {
+                return format!("GPU {i}: not answering");
+            }
             format!("GPU {i}: {} · {} · {}", o(s.util_gpu, &|u| format!("{u}%")), o(s.temp, &|t| format!("{t}°C")), o(s.power, &crate::model::watts))
         })
         .collect::<Vec<_>>()
@@ -114,14 +136,24 @@ fn watch_events() {
         let nvml = nvml_wrapper::Nvml::init().ok()?;
         let mut set = nvml.create_event_set().ok()?;
         let wanted = EventTypes::CRITICAL_XID_ERROR | EventTypes::SINGLE_BIT_ECC_ERROR | EventTypes::DOUBLE_BIT_ECC_ERROR;
-        for i in 0..nvml.device_count().ok()? {
-            let d = nvml.device_by_index(i).ok()?;
+        // A GPU that can't be watched is skipped; the others still are. On a
+        // failure the driver drops the whole set: a new one, with those that worked.
+        let mut ok = vec![];
+        for d in (0..nvml.device_count().ok()?).filter_map(|i| nvml.device_by_index(i).ok()) {
             let types = d.supported_event_types().map_or(EventTypes::empty(), |t| t & wanted);
-            if !types.is_empty() {
-                set = d.register_events(types, set).ok()?;
-                WATCHING.store(true, std::sync::atomic::Ordering::Relaxed);
+            if types.is_empty() {
+                continue;
             }
+            set = match d.register_events(types, set) {
+                Ok(s) => {
+                    ok.push((d, types));
+                    s
+                }
+                Err(_) => ok.iter().try_fold(nvml.create_event_set().ok()?, |s, (d, t)| d.register_events(*t, s).ok())?,
+            };
         }
+        let any = !ok.is_empty();
+        LISTENING.store(any, std::sync::atomic::Ordering::Relaxed);
         loop {
             match set.wait(5_000) {
                 Ok(e) => {
@@ -161,6 +193,7 @@ pub fn use_sampler() {
             let prefs = crate::prefs::prefs();
             aio::time::sleep(Duration::from_millis(prefs.interval_ms.max(100) as u64)).await;
             if PAUSED.get_untracked() {
+                heard();
                 continue;
             }
             let read = aio::rt().spawn_blocking(|| PROBE.lock().unwrap_or_else(|e| e.into_inner()).sample(now_ms()));
@@ -186,11 +219,15 @@ pub async fn jobs(g: u32) -> crate::model::Jobs {
     aio::rt().spawn_blocking(move || PROBE.lock().unwrap_or_else(|e| e.into_inner()).jobs(g)).await.unwrap_or_default()
 }
 
-/// Each app's CUDA side, read off the UI thread.
+/// Each app's CUDA side, read off the UI thread (from `/proc`: the probe,
+/// and its lock the sampler waits on, only for the demo's made-up apps).
 pub async fn inside(pids: Vec<u32>) -> Vec<(u32, crate::cuda::Inside)> {
-    let read = move || {
-        let p = PROBE.lock().unwrap_or_else(|e| e.into_inner());
-        pids.into_iter().map(|pid| (pid, p.inside(pid))).collect()
+    let read = move || match is_demo() {
+        true => {
+            let p = PROBE.lock().unwrap_or_else(|e| e.into_inner());
+            pids.into_iter().map(|pid| (pid, p.inside(pid))).collect()
+        }
+        false => pids.into_iter().map(|pid| (pid, crate::cuda::read(pid))).collect(),
     };
     aio::rt().spawn_blocking(read).await.unwrap_or_default()
 }

@@ -26,7 +26,7 @@ pub fn Overview(g: u32) -> View {
                 tone: at(g, |s| tone(s.util_gpu.unwrap_or(0) as f64, 80.0, 98.0)).unwrap_or("ok") }
             Gauge { label: "VRAM", value: at(g, |s| s.mem_pct()).unwrap_or(0.0),
                 text: at(g, |s| format!("{:.0}%", s.mem_pct())).unwrap_or_default(),
-                sub: at(g, |s| format!("{} of {}", model::bytes(s.mem_used + s.mem_reserved), model::bytes(s.mem_total()))).unwrap_or_default(),
+                sub: at(g, |s| format!("{} used", model::bytes(s.mem_used + s.mem_reserved))).unwrap_or_default(),
                 tone: at(g, |s| tone(s.mem_pct(), 80.0, 95.0)).unwrap_or("ok") }
             Gauge { label: "Temperature",
                 value: share(at(g, |s| s.temp).flatten(), info(g, |i| i.t_slowdown.or(Some(100))).flatten()),
@@ -39,7 +39,7 @@ pub fn Overview(g: u32) -> View {
                 tone: at(g, |s| tone(s.power_pct().unwrap_or(0.0), 90.0, 99.0)).unwrap_or("ok") }
             Gauge { label: "Fan", value: at(g, |s| s.fan_avg().unwrap_or(0) as f64).unwrap_or(0.0),
                 text: at(g, |s| s.fan_avg().map(|f| format!("{f}%"))).flatten().unwrap_or("passive".into()),
-                sub: at(g, |s| s.fan_rpm.first().map(|r| format!("{r} RPM"))).flatten().unwrap_or_default(),
+                sub: at(g, |s| s.fan_rpm.first().filter(|r| **r > 0).map(|r| format!("{r} RPM"))).flatten().unwrap_or_default(),
                 tone: at(g, |s| tone(s.fan_avg().unwrap_or(0) as f64, 75.0, 95.0)).unwrap_or("ok") }
             Gauge { label: "Clock", value: share(at(g, |s| s.clk[0]).flatten(), info(g, |i| i.max_clk[0]).flatten()),
                 text: at(g, |s| model::opt(s.clk[0], |c| format!("{c}"))).unwrap_or_default(),

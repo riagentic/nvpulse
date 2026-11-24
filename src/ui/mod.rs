@@ -13,7 +13,7 @@ mod thermals;
 mod tuning;
 pub mod widgets;
 
-use crate::live::{INFOS, NOW, PAUSED, SYSTEM, at, info, use_sampler};
+use crate::live::{INFOS, PAUSED, SYSTEM, at, info, use_sampler};
 use crate::model::{self, Sev, pct, throttle_reasons, throttle_worst};
 use crate::prefs::{FLEET, PAGES, PrefsCalls as _, Ui, part, prefs, use_live};
 use aio::kit::{EmptyState, GlobalKeys, ToastHost, use_global_key};
@@ -309,11 +309,6 @@ pub fn share(now: Option<u32>, max: Option<u32>) -> f64 {
         (Some(n), Some(m)) => pct(n as u64, m as u64),
         _ => 0.0,
     }
-}
-
-/// How many GPUs the app reads (for tests and the side list).
-pub fn gpus() -> usize {
-    NOW.with(Vec::len)
 }
 
 #[cfg(test)]

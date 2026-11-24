@@ -113,6 +113,8 @@ pub struct Jobs {
 pub struct Sample {
     /// ms since the epoch.
     pub t: i64,
+    /// The GPU didn't answer this time (fell off the bus…): every reading empty.
+    pub lost: bool,
     pub util_gpu: Option<u32>,
     pub util_mem: Option<u32>,
     pub util_enc: Option<u32>,
@@ -343,9 +345,35 @@ pub fn ago(secs: i64) -> String {
 
 // ---------- /proc ----------
 
-/// `/proc/<pid>/cmdline`: NUL-separated words, joined by spaces.
+/// `/proc/<pid>/cmdline`: NUL-separated words, joined by spaces, with what
+/// looks like a secret masked: the value of a secret-named option
+/// (`--api-key x`, `--token=x`, `HF_TOKEN=x`) and a password in a URL.
 pub fn cmdline(raw: &[u8]) -> String {
-    raw.split(|b| *b == 0).filter(|w| !w.is_empty()).map(String::from_utf8_lossy).collect::<Vec<_>>().join(" ")
+    const MASK: &str = "•••";
+    let secret = |name: &str| crate::cuda::SECRET.iter().any(|s| name.to_ascii_uppercase().contains(s));
+    let mut hide_next = false;
+    let mut out = vec![];
+    for w in raw.split(|b| *b == 0).filter(|w| !w.is_empty()).map(String::from_utf8_lossy) {
+        let hide = std::mem::take(&mut hide_next) && !w.starts_with('-');
+        out.push(match w.split_once('=') {
+            _ if hide => MASK.to_string(),
+            Some((k, _)) if secret(k) => format!("{k}={MASK}"),
+            _ => {
+                hide_next = w.starts_with('-') && secret(&w);
+                url_password(&w).unwrap_or_else(|| w.into_owned())
+            }
+        });
+    }
+    out.join(" ")
+}
+
+/// `w` with a URL's password masked (`https://me:pw@host` → `https://me:•••@host`); `None`: none in it.
+fn url_password(w: &str) -> Option<String> {
+    let start = w.find("://")? + 3;
+    let host = start + w[start..].find(['/', '?', '#']).unwrap_or(w.len() - start);
+    let at = start + w[start..host].rfind('@')?;
+    let colon = start + w[start..at].find(':')?;
+    Some(format!("{}•••{}", &w[..=colon], &w[at..]))
 }
 
 /// The real uid from `/proc/<pid>/status`.
@@ -529,12 +557,34 @@ pub fn nice_max(v: f32) -> f32 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * p).find(|c| *c >= v * 0.999).unwrap_or(10.0 * p)
 }
 
+/// At most about `max` points: each run of points becomes its lowest and
+/// highest, in their order (peaks stay; a run with none: a gap).
+pub fn thin(v: &[f32], max: usize) -> std::borrow::Cow<'_, [f32]> {
+    if v.len() <= max.max(4) {
+        return v.into();
+    }
+    let k = v.len().div_ceil(max.max(4) / 2);
+    let mut out = Vec::with_capacity(max + 2);
+    for run in v.chunks(k) {
+        let fin = run.iter().enumerate().filter(|(_, x)| x.is_finite());
+        let lo = fin.clone().min_by(|a, b| a.1.total_cmp(b.1));
+        let hi = fin.max_by(|a, b| a.1.total_cmp(b.1));
+        match (lo, hi) {
+            (Some(lo), Some(hi)) if lo.0 <= hi.0 => out.extend([*lo.1, *hi.1]),
+            (Some(lo), Some(hi)) => out.extend([*hi.1, *lo.1]),
+            _ => out.push(f32::NAN),
+        }
+    }
+    out.into()
+}
+
 /// An SVG path through `v`, scaled into `w`×`h` with `top` at the top;
 /// a gap (NaN) breaks the line. `area` closes it down to the bottom.
 pub fn path(v: &[f32], top: f32, w: f32, h: f32, area: bool) -> String {
     use std::fmt::Write;
+    let v = &thin(v, (2.0 * w) as usize)[..];
     let n = v.len();
-    if n < 2 {
+    if n < 2 || top.is_nan() || top <= 0.0 {
         return String::new();
     }
     let dx = w / (n - 1) as f32;
@@ -622,6 +672,16 @@ mod tests {
     #[test]
     fn proc_files_parse() {
         assert_eq!(cmdline(b"python\0train.py\0--fast\0"), "python train.py --fast");
+        let long: Vec<f32> = (0..43_200).map(|i| if i == 20_000 { 99.0 } else { (i % 7) as f32 }).collect();
+        let t = thin(&long, 2000);
+        assert!(t.len() <= 2002 && t.contains(&99.0), "30 days of minutes: ~2000 points, the peak kept");
+        assert_eq!(thin(&[1.0, 2.0], 2000).len(), 2, "short: as is");
+        assert!(path(&[1.0, 2.0, 3.0], 0.0, 100.0, 50.0, false).is_empty(), "no top: no NaN path");
+        assert_eq!(cmdline(b"srv\0--api-key\0sk-1\0--port\08080\0"), "srv --api-key ••• --port 8080");
+        assert_eq!(cmdline(b"srv\0--token=abc\0HF_TOKEN=x\0-v\0"), "srv --token=••• HF_TOKEN=••• -v");
+        assert_eq!(cmdline(b"git\0clone\0https://me:pw@host.example/r.git\0"), "git clone https://me:•••@host.example/r.git");
+        assert_eq!(cmdline(b"curl\0https://host.example/a@b\0"), "curl https://host.example/a@b", "an @ in the path is no password");
+        assert_eq!(cmdline(b"x\0--password\0--verbose\0"), "x --password --verbose", "a flag after it is no value");
         assert_eq!(status_uid("Name:\tx\nUid:\t1000\t1000\t1000\t1000\n"), Some(1000));
         let pw = "root:x:0:0:root:/root:/bin/sh\nada:x:1000:1000::/home/ada:/bin/sh\n";
         assert_eq!(passwd_name(pw, 1000).as_deref(), Some("ada"));

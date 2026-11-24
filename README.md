@@ -51,8 +51,15 @@ Keys: `1`–`9` the first nine pages · `0` all GPUs · `[` `]` GPU · `Space` p
 - `/etc/systemd/system/gpu-pulse-boot.service`: runs `gpu-pulse --boot`
 
 Crash guard: a marker in `/var/lib/gpu-pulse/` stays while settings are applied and for two
-minutes after. If a boot finds it, the last boot crashed: the settings are skipped until you
-save them again, and the Tuning page says so. "Stop applying at boot" removes all four.
+minutes after. If a boot finds it, the last boot ended within those two minutes (a crash, a
+hang, or a restart that quick): the settings are skipped until you save them again, and the
+Tuning page says so. "Stop applying at boot" removes all four.
+
+Settings other than persistence last only while the driver stays loaded: the unit starts
+`nvidia-persistenced` when it is installed; otherwise add persistence mode to the saved settings.
+
+Uninstalling: press "Stop applying at boot" first. Removing the package leaves the files above,
+and the copy keeps applying them at every boot.
 
 ## Demo
 

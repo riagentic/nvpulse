@@ -90,12 +90,31 @@ pub fn read_kernel_log() -> Result<Vec<GpuEvent>, String> {
         return Ok(vec![]); // a test reads no host log
     }
     let out = std::process::Command::new(JOURNAL[0]).args(&JOURNAL[1..]).output().map_err(|e| format!("journalctl: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    // journalctl exits 1 when nothing matched; that is not an error.
-    match (out.status.code(), text.contains("NVRM")) {
-        (Some(0 | 1), _) | (_, true) => Ok(kernel_events(&text)),
-        _ => Err(String::from_utf8_lossy(&out.stderr).trim().to_string()),
+    journal_said(out.status.code(), &String::from_utf8_lossy(&out.stdout), &String::from_utf8_lossy(&out.stderr))
+}
+
+/// What journalctl's answer means. Exit 1 with nothing said: no match. A
+/// journal this user may not read is an error, never "no GPU errors".
+pub fn journal_said(code: Option<i32>, out: &str, err: &str) -> Result<Vec<GpuEvent>, String> {
+    let denied = ["not seeing messages", "insufficient permissions", "No journal files"].iter().any(|d| err.contains(d));
+    match code {
+        _ if denied && !out.contains("NVRM") => {
+            Err("this user can't read the kernel log: join the adm or systemd-journal group, then sign in again".into())
+        }
+        Some(0) => Ok(kernel_events(out)),
+        Some(1) if err.trim().is_empty() || denied => Ok(kernel_events(out)),
+        _ => Err(format!("journalctl: {}", err.trim())),
     }
+}
+
+/// Live and kernel-log events, newest first: a kernel line of an error
+/// already heard live (same GPU, same code, within 5 s) is left out.
+pub fn merge(live: Vec<GpuEvent>, kernel: Vec<GpuEvent>) -> Vec<GpuEvent> {
+    let seen = |k: &GpuEvent| live.iter().any(|l| l.code == k.code && same_bus(&l.gpu, &k.gpu) && (l.at - k.at).abs() < 5_000);
+    let kernel: Vec<GpuEvent> = kernel.into_iter().filter(|k| !seen(k)).collect();
+    let mut v: Vec<GpuEvent> = live.into_iter().chain(kernel).collect();
+    v.sort_by_key(|e| std::cmp::Reverse(e.at));
+    v
 }
 
 /// A notification to show: `tag` replaces an older one with the same tag.
@@ -112,7 +131,8 @@ pub const HYSTERESIS: u32 = 3;
 
 /// The alerts raised now: those true in `now` that weren't in `active`.
 /// Returns what is active after `now`, and the new alerts.
-pub fn alerts(active: &BTreeSet<String>, now: &[Sample], infos: &[Info], alert_c: u32) -> (BTreeSet<String>, Vec<Alert>) {
+pub fn alerts(active: &BTreeSet<String>, now: &[Sample], infos: &[Info], alert_c: u32, fahrenheit: bool) -> (BTreeSet<String>, Vec<Alert>) {
+    let deg = |c: u32| crate::model::temp(c, fahrenheit);
     let mut on = BTreeSet::new();
     let mut new = vec![];
     for (i, s) in now.iter().enumerate() {
@@ -122,7 +142,7 @@ pub fn alerts(active: &BTreeSet<String>, now: &[Sample], infos: &[Info], alert_c
         if s.temp.is_some_and(|t| t >= alert_c) || still {
             if !active.contains(&hot) {
                 let t = s.temp.unwrap_or(0);
-                new.push(Alert { tag: hot.clone(), title: format!("{name} is hot: {t}°C"), body: format!("At or above your alert of {alert_c}°C.") });
+                new.push(Alert { tag: hot.clone(), title: format!("{name} is hot: {}", deg(t)), body: format!("At or above your alert of {}.", deg(alert_c)) });
             }
             on.insert(hot);
         }
@@ -174,20 +194,39 @@ mod tests {
     }
 
     #[test]
+    fn an_error_heard_live_is_not_listed_twice() {
+        let e = |at: i64, gpu: &str, source: &'static str| GpuEvent { at, gpu: gpu.into(), kind: "Xid 79".into(), code: Some(79), said: String::new(), source };
+        let v = merge(vec![e(10_000, "00000000:01:00.0", "live")], vec![e(9_000, "0000:01:00", "kernel log"), e(1_000, "0000:01:00", "kernel log")]);
+        assert_eq!(v.iter().map(|x| (x.at, x.source)).collect::<Vec<_>>(), [(10_000, "live"), (1_000, "kernel log")]);
+    }
+
+    #[test]
+    fn a_journal_this_user_cant_read_is_no_all_clear() {
+        assert_eq!(journal_said(Some(1), "", ""), Ok(vec![]), "exit 1, silent: nothing matched");
+        let hint = "Hint: You are currently not seeing messages from other users and the system.";
+        assert!(journal_said(Some(0), "", hint).is_err());
+        assert!(journal_said(Some(1), "", hint).is_err());
+        assert!(journal_said(Some(1), "", "journalctl: invalid option -- 'g'").is_err());
+        let line = "1700000000.250000 ws kernel: NVRM: Xid (PCI:0000:01:00): 79, GPU has fallen off the bus.";
+        assert_eq!(journal_said(Some(0), line, hint).map(|v| v.len()), Ok(1), "what it could read is shown");
+    }
+
+    #[test]
     fn alerts_fire_once_and_clear_below_the_hysteresis() {
         let s = |t: u32, thr: u64| Sample { temp: Some(t), throttle: Some(thr), ..Default::default() };
-        let (on, new) = alerts(&BTreeSet::new(), &[s(86, 0)], &[], 85);
+        let (on, new) = alerts(&BTreeSet::new(), &[s(86, 0)], &[], 85, false);
         assert_eq!(new.len(), 1);
         assert!(new[0].title.contains("86°C"));
-        let (on, new) = alerts(&on, &[s(88, 0)], &[], 85);
+        let (on, new) = alerts(&on, &[s(88, 0)], &[], 85, false);
         assert!(new.is_empty(), "still hot: no second alert");
-        let (on, new) = alerts(&on, &[s(84, 0)], &[], 85);
+        let (on, new) = alerts(&on, &[s(84, 0)], &[], 85, false);
         assert!(new.is_empty() && on.contains("hot:0"), "within the hysteresis: still on");
-        let (on, _) = alerts(&on, &[s(80, 0)], &[], 85);
+        let (on, _) = alerts(&on, &[s(80, 0)], &[], 85, false);
         assert!(on.is_empty(), "cooled: cleared");
-        let (_, new) = alerts(&on, &[s(86, 0)], &[], 85);
+        let (_, new) = alerts(&on, &[s(86, 0)], &[], 85, true);
         assert_eq!(new.len(), 1, "hot again: a new alert");
-        let (on, new) = alerts(&BTreeSet::new(), &[s(50, 0x40)], &[], 85);
+        assert!(new[0].title.ends_with("187°F"), "in the unit the person picked");
+        let (on, new) = alerts(&BTreeSet::new(), &[s(50, 0x40)], &[], 85, false);
         assert_eq!((on.len(), new[0].tag.as_str()), (1, "slow:0"), "hardware thermal slowdown");
     }
 }

@@ -112,16 +112,17 @@ impl Op {
     }
 
     /// Refuses a value the GPU can't take, saying why.
+    /// A range the GPU doesn't report refuses the value: the driver is never the only guard.
     pub fn check(&self, gpu: &Info) -> Result<(), String> {
         fn within<T: PartialOrd + std::fmt::Display>(v: T, range: Option<(T, T)>, what: &str) -> Result<(), String> {
             match range {
+                None => Err(format!("this GPU doesn't report its {what} range")),
                 Some((lo, hi)) if v < lo || v > hi => Err(format!("{what} must be {lo}–{hi}")),
                 _ => Ok(()),
             }
         }
-        let both = |a: Option<u32>, b: Option<u32>| a.zip(b);
         match *self {
-            Op::PowerLimit(w) => within(w, both(gpu.power_min.map(|v| v / 1000), gpu.power_max.map(|v| v / 1000)), "power limit (W)"),
+            Op::PowerLimit(w) => within(w, watt_range(gpu), "power limit (W)"),
             Op::LockGpu(a, b) | Op::LockMem(a, b) if a > b => Err("the lowest clock is above the highest".into()),
             Op::LockGpu(_, b) => within(b, gpu.max_clk[0].map(|m| (0, m)), "GPU clock (MHz)"),
             Op::LockMem(_, b) => within(b, gpu.max_clk[2].map(|m| (0, m)), "memory clock (MHz)"),
@@ -137,23 +138,24 @@ impl Op {
     }
 }
 
+/// The whole watts the GPU's power limit may be set to: its milliwatt range, rounded inward.
+pub fn watt_range(gpu: &Info) -> Option<(u32, u32)> {
+    gpu.power_min.zip(gpu.power_max).map(|(lo, hi)| (lo.div_ceil(1000), hi / 1000)).filter(|(lo, hi)| lo <= hi)
+}
+
 /// Ready-made sets for `gpu`: name, what it does, its ops.
 pub fn presets(gpu: &Info) -> Vec<(&'static str, &'static str, Vec<Op>)> {
-    let w = |mw: Option<u32>| mw.map(|v| v / 1000);
+    let Some((lo, hi)) = watt_range(gpu) else { return vec![] };
     let fans = if gpu.fans > 0 { vec![Op::Fan(None)] } else { vec![] };
     let offsets = if gpu.offset_range.iter().all(Option::is_some) { vec![Op::Offsets(0, 0)] } else { vec![] };
     let mut out = vec![];
-    if let Some(d) = w(gpu.power_default) {
+    if let Some(d) = gpu.power_default.map(|mw| ((mw + 500) / 1000).clamp(lo, hi)) {
         let stock = [vec![Op::PowerLimit(d), Op::ResetGpu, Op::ResetMem], offsets, fans.clone()].concat();
         out.push(("Stock", "the factory power limit, clocks free, no offsets, automatic fans", stock));
-        if let Some(lo) = w(gpu.power_min) {
-            let quiet = (d * 7 / 10).max(lo);
-            out.push(("Quiet", "70 % power: cooler and quieter, a little slower", [vec![Op::PowerLimit(quiet)], fans].concat()));
-        }
+        let quiet = (d * 7 / 10).max(lo);
+        out.push(("Quiet", "70 % power: cooler and quieter, a little slower", [vec![Op::PowerLimit(quiet)], fans].concat()));
     }
-    if let Some(hi) = w(gpu.power_max) {
-        out.push(("Max", "the highest power limit, driver kept loaded", vec![Op::PowerLimit(hi), Op::Persistence(true)]));
-    }
+    out.push(("Max", "the highest power limit, driver kept loaded", vec![Op::PowerLimit(hi), Op::Persistence(true)]));
     out
 }
 
@@ -250,9 +252,14 @@ fn run_helper(args: Vec<String>) -> Result<String, String> {
     }
 }
 
-/// Ask process `pid` to end (SIGTERM), as the person running the app.
+/// Ask process `pid` to end (SIGTERM), as the person running the app; only
+/// while its command line is still `cmd` (a pid reused since is left alone).
 #[cfg(not(target_arch = "wasm32"))]
-pub fn terminate(pid: u32) -> Result<(), String> {
+pub fn terminate(pid: u32, cmd: &str) -> Result<(), String> {
+    let now = std::fs::read(format!("/proc/{pid}/cmdline")).map(|c| crate::model::cmdline(&c)).unwrap_or_default();
+    if now != cmd {
+        return Err("it already ended".into());
+    }
     let out = std::process::Command::new("kill").args(["-TERM", &pid.to_string()]).output().map_err(|e| e.to_string())?;
     if out.status.success() { Ok(()) } else { Err(String::from_utf8_lossy(&out.stderr).trim().to_string()) }
 }
@@ -289,6 +296,13 @@ mod tests {
         assert!(Op::Offsets(200, 1000).check(&g).is_ok());
         assert_eq!(Op::Offsets(1500, 0).check(&g).unwrap_err(), "graphics offset (MHz) must be -500–1000");
         assert!(Op::Offsets(0, -2000).check(&g).is_err());
+        let unknown = Info { fans: 1, ..Default::default() };
+        for op in [Op::PowerLimit(4_295_047), Op::LockGpu(0, 99_999), Op::LockMem(0, 99_999), Op::Offsets(900, 0)] {
+            assert!(op.check(&unknown).is_err(), "no range known: refused, {op:?}");
+        }
+        let odd = Info { power_min: Some(80_500), power_max: Some(145_900), ..g };
+        assert_eq!(watt_range(&odd), Some((81, 145)), "rounded inward: 80 W is below the real minimum");
+        assert!(Op::PowerLimit(80).check(&odd).is_err());
     }
 
     #[test]

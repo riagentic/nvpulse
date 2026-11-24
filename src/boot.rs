@@ -18,7 +18,7 @@ pub const SETTLE: std::time::Duration = std::time::Duration::from_secs(120);
 /// The systemd unit.
 pub fn unit() -> String {
     format!(
-        "[Unit]\nDescription=GPU Pulse: apply saved GPU settings\nAfter=systemd-modules-load.service nvidia-persistenced.service\n\n\
+        "[Unit]\nDescription=GPU Pulse: apply saved GPU settings\nWants=nvidia-persistenced.service\nAfter=systemd-modules-load.service nvidia-persistenced.service\n\n\
          [Service]\nType=simple\nExecStart={BIN} --boot\n\n[Install]\nWantedBy=multi-user.target\n"
     )
 }

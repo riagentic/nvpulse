@@ -1,12 +1,11 @@
 //! The driver's error reports: from the kernel log (every boot) and heard
 //! live while the app runs, each with what it means.
 use super::widgets::Panel;
-use crate::events::{GpuEvent, read_kernel_log, same_bus, xid};
+use crate::events::{merge, read_kernel_log, same_bus, xid};
 use crate::live::{INFOS, LIVE_EVENTS, WATCHING, info};
 use crate::model::Sev;
 use aio::kit::Switch;
 use aio::ui::prelude::*;
-use std::sync::atomic::Ordering;
 
 /// "2026-11-23 14:05:09", local time.
 pub fn when(ms: i64) -> String {
@@ -21,12 +20,8 @@ pub fn Events(g: u32) -> View {
     let log = resource(|| async { aio::rt().spawn_blocking(read_kernel_log).await.unwrap_or_else(|e| Err(e.to_string())) });
     let bus = info(g, |i| i.bus_id.clone()).unwrap_or_default();
     let rows = memo(move || {
-        let mut v: Vec<GpuEvent> = LIVE_EVENTS.get();
-        if let Some(Ok(k)) = log.get() {
-            v.extend(k);
-        }
+        let mut v = merge(LIVE_EVENTS.get(), log.get().and_then(Result::ok).unwrap_or_default());
         v.retain(|e| all.get() || same_bus(&e.gpu, &bus) || e.gpu.is_empty());
-        v.sort_by_key(|e| std::cmp::Reverse(e.at));
         v
     });
     let sev_class = |code: Option<u64>| match code.map(|c| xid(c).1) {
@@ -37,9 +32,9 @@ pub fn Events(g: u32) -> View {
     rsx! {
         div { class: "toolbar",
             div { class: "chips",
-                span { class: if WATCHING.load(Ordering::Relaxed) { "chip t-ok" } else { "chip" },
+                span { class: if WATCHING.get() { "chip t-ok" } else { "chip" },
                     title: "NVML tells the app of each error as it happens",
-                    if WATCHING.load(Ordering::Relaxed) { "Live watch on" } else { "Live watch off" } }
+                    if WATCHING.get() { "Live watch on" } else { "Live watch off" } }
                 span { class: "chip", {match log.get() {
                     None => "Reading the kernel log…".to_string(),
                     Some(Ok(_)) => "Kernel log read".to_string(),

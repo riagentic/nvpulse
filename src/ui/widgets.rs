@@ -131,6 +131,11 @@ fn fmt(v: f32, digits: usize, unit: &str) -> String {
     format!("{v:.digits$}{unit}")
 }
 
+/// An axis label: at most one decimal, none on whole numbers ("200 W", "23.9 GiB").
+fn axis(v: f32, digits: usize, unit: &str) -> String {
+    fmt(v, if (v - v.round()).abs() < 0.05 { 0 } else { digits.min(1) }, unit)
+}
+
 /// A live chart of GPU `g`'s history: every line, its now/min/avg/max, a
 /// scale that fits (or `top`), dashed `marks` (limits) and a crosshair.
 #[component]
@@ -185,8 +190,8 @@ pub fn Chart(
             }
             div { class: "plot", style: "height: {height}px",
                 div { class: "axis-y",
-                    span { {fmt(scale.get(), digits.min(1), unit)} }
-                    span { {fmt(scale.get() / 2.0, digits.min(1), unit)} }
+                    span { {axis(scale.get(), digits, unit)} }
+                    span { {axis(scale.get() / 2.0, digits, unit)} }
                     span { "0" }
                 }
                 div { class: "canvas",
@@ -238,5 +243,16 @@ pub fn Chart(
                 span { "now" }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn axis_labels_drop_a_needless_decimal() {
+        assert_eq!(super::axis(200.0, 1, " W"), "200 W");
+        assert_eq!(super::axis(23.89, 2, " GiB"), "23.9 GiB");
+        assert_eq!(super::axis(50.0, 0, "%"), "50%");
+        assert_eq!(super::axis(11.94, 2, " GiB"), "11.9 GiB");
     }
 }

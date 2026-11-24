@@ -50,7 +50,7 @@ pub fn Thermals(g: u32) -> View {
                         for f in 0..fans() {
                             Meter { key: "{f}", label: format!("Fan {f}{}", if at(g, |s| s.fan_manual.get(f) == Some(&true)).unwrap_or(false) { " · manual" } else { " · auto" }),
                                 value: at(g, |s| s.fan_pct.get(f).copied().unwrap_or(0) as f64).unwrap_or(0.0),
-                                text: at(g, |s| format!("{}%{}", s.fan_pct.get(f).copied().unwrap_or(0), s.fan_rpm.get(f).map(|r| format!(" · {r} RPM")).unwrap_or_default())).unwrap_or_default(),
+                                text: at(g, |s| format!("{}%{}", s.fan_pct.get(f).copied().unwrap_or(0), s.fan_rpm.get(f).filter(|r| **r > 0).map(|r| format!(" · {r} RPM")).unwrap_or_default())).unwrap_or_default(),
                                 mark: info(g, |i| i.fan_range.map(|r| r.0 as f64)).flatten(),
                                 tone: at(g, |s| tone(s.fan_pct.get(f).copied().unwrap_or(0) as f64, 75.0, 95.0)).unwrap_or("ok") }
                         }

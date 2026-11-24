@@ -51,7 +51,7 @@ pub fn Processes(g: u32) -> View {
     let find = signal(String::new);
     rsx! {
         div { class: "toolbar",
-            input { onkeydown: |e| aio::kit::field_key(&e), class: "search", "data-t": "find", r#type: "search", placeholder: "Find a process: name, command, user or pid",
+            input { onkeydown: |e| aio::kit::field_key(&e), class: "search", "data-t": "find", aria_label: "Find a process", r#type: "search", placeholder: "Find a process: name, command, user or pid",
                 value: "{find}", oninput: move |e| find.set(e.value()) }
             if INFOS.with(Vec::len) > 1 {
                 Switch { "data-t": "all-gpus", label: "All GPUs", checked: all.get(), onchange: move |on| all.set(on) }
@@ -135,7 +135,7 @@ pub fn ProcTable(
             danger: true,
             onconfirm: move |_| {
                 if let Some(r) = ending.get() {
-                    match crate::tune::terminate(r.p.pid) {
+                    match crate::tune::terminate(r.p.pid, &r.p.cmd) {
                         Ok(()) => _ = toast(format!("Asked {} to stop", r.p.name), Tone::Success),
                         Err(e) => _ = toast(format!("Could not end {}: {e}", r.p.name), Tone::Error),
                     }

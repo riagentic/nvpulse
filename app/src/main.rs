@@ -8,7 +8,8 @@ static MENU: &[aio_shell::desktop::Item] = &[aio_shell::desktop::Item::run("Paus
 
 fn main() -> std::io::Result<()> {
     // `gpu-pulse --apply …` and the boot flags: the root helper (pkexec, systemd); no window.
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Lossy: an argument that isn't UTF-8 never panics, it fails to parse.
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
     if args.first().is_some_and(|a| app::tune::FLAGS.contains(&a.as_str())) {
         std::process::exit(app::helper::main(&args));
     }

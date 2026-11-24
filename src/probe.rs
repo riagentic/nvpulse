@@ -107,6 +107,7 @@ impl Probe for Sim {
                 t_gpu_max: Some(93),
                 fans: 1,
                 fan_range: Some((30, 100)),
+                offset_range: [Some((-500, 1000)), Some((-1000, 3000))],
                 gfx_clocks: vec![2617, 1500, 210],
                 mem_clocks: vec![14001, 810, 405],
                 ..Default::default()
@@ -181,9 +182,8 @@ pub(crate) mod nv {
     const CLOCKS: [Clock; 4] = [Clock::Graphics, Clock::SM, Clock::Memory, Clock::Video];
 
     pub fn open() -> Box<dyn Probe> {
-        // The runtime library (.so.1) first: the bare .so ships only with dev packages.
-        let lib = std::ffi::OsStr::new("libnvidia-ml.so.1");
-        match Nvml::builder().lib_path(lib).init().or_else(|_| Nvml::init()) {
+        // nvml-wrapper 0.13 loads the runtime library (libnvidia-ml.so.1), not the dev package's .so.
+        match Nvml::init() {
             // Kept for the process's life: GPM samples borrow it from one tick to the next.
             Ok(nvml) => Box::new(Nv::new(Box::leak(Box::new(nvml)))),
             Err(e) => Box::new(Missing(format!("NVML could not start: {e}. Is the NVIDIA driver installed and loaded?"))),
@@ -289,7 +289,10 @@ pub(crate) mod nv {
         }
 
         fn infos(&self) -> Vec<Info> {
-            (0..self.count).filter_map(|i| Some(info(self.nvml, i, &self.dev(i)?))).collect()
+            // One per GPU, a lost one too: every list lines up by NVML index.
+            (0..self.count)
+                .map(|i| self.dev(i).map_or_else(|| Info { index: i, name: format!("GPU {i} (not answering)"), ..Default::default() }, |d| info(self.nvml, i, &d)))
+                .collect()
         }
 
         /// Every GPU at once, each on its own thread: a PCIe read without
@@ -332,10 +335,14 @@ pub(crate) mod nv {
             let mut out = Vec::with_capacity(read.len());
             for (i, (r, gpm)) in read.into_iter().enumerate() {
                 self.gpm_prev.push(gpm);
-                if let Some((x, seen)) = r {
-                    self.seen[i] = seen;
-                    self.gpm_last[i] = x.gpm;
-                    out.push(x);
+                // A GPU that didn't answer keeps its place, marked lost.
+                match r {
+                    Some((x, seen)) => {
+                        self.seen[i] = seen;
+                        self.gpm_last[i] = x.gpm;
+                        out.push(x);
+                    }
+                    None => out.push(Sample { t: now, lost: true, ..Default::default() }),
                 }
             }
             out
@@ -466,8 +473,15 @@ pub(crate) mod nv {
         let util = d.utilization_rates().ok();
         let mem = d.memory_info().ok();
         let enc = d.encoder_stats().ok();
+        let fan: Vec<(u32, u32, bool)> = (0..fans)
+            .filter_map(|f| {
+                let manual = d.fan_control_policy(f).ok() == Some(FanControlPolicy::Manual);
+                Some((d.fan_speed(f).ok()?, d.fan_speed_rpm(f).unwrap_or(0), manual))
+            })
+            .collect();
         Sample {
             t: now,
+            lost: false,
             util_gpu: util.as_ref().map(|u| u.gpu),
             util_mem: util.as_ref().map(|u| u.memory),
             util_enc: d.encoder_utilization().ok().map(|u| u.utilization),
@@ -477,9 +491,10 @@ pub(crate) mod nv {
             mem_reserved: mem.as_ref().map_or(0, |m| m.reserved),
             bar1_used: d.bar1_memory_info().ok().map(|b| b.used),
             temp: d.temperature(TemperatureSensor::Gpu).ok(),
-            fan_pct: (0..fans).filter_map(|f| d.fan_speed(f).ok()).collect(),
-            fan_rpm: (0..fans).filter_map(|f| d.fan_speed_rpm(f).ok()).collect(),
-            fan_manual: (0..fans).filter_map(|f| d.fan_control_policy(f).ok()).map(|p| p == FanControlPolicy::Manual).collect(),
+            // Per fan that answers, its three reads together (0 RPM: unknown), so they line up.
+            fan_pct: fan.iter().map(|f| f.0).collect(),
+            fan_rpm: fan.iter().map(|f| f.1).collect(),
+            fan_manual: fan.iter().map(|f| f.2).collect(),
             power: d.power_usage().ok(),
             power_limit: d.power_management_limit().ok(),
             power_enforced: d.enforced_power_limit().ok(),

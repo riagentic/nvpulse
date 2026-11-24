@@ -34,17 +34,19 @@ fn runtime_tone(runtime: &str, driver: &str) -> (&'static str, &'static str) {
 pub fn Cuda(g: u32) -> View {
     let procs = memo(move || cuda_procs(g));
     let pids = memo(move || procs.with(|v| v.iter().map(|p| p.pid).collect::<Vec<_>>()));
-    // What each app is made of changes only when the apps do.
-    let insides = resource(move || {
-        let p = pids.get();
-        async move { inside(p).await }
-    });
     let tick = signal(|| 0u32);
     task(move || async move {
         loop {
             aio::time::sleep(Duration::from_secs(5)).await;
             tick.update(|t| *t += 1);
         }
+    });
+    // Read again when the apps change, and every 5 s: a framework loads
+    // libraries (cuBLAS, cuDNN) only when first used.
+    let insides = resource(move || {
+        tick.get();
+        let p = pids.get();
+        async move { inside(p).await }
     });
     let acct = resource(move || {
         tick.get();
@@ -162,7 +164,7 @@ fn accounting(g: u32, acct: Jobs, loading: bool) -> View {
                             "Finished apps stay listed (up to 4000), so you can see what ran overnight." }
                         Cmd { g, op: Op::Accounting(true) }
                         div { class: "actions",
-                            button { class: "btn primary", "data-t": "acct-on", onclick: move |_| apply(g, Op::Accounting(true)), "Turn on accounting" }
+                            button { class: "btn primary", "data-t": "acct-on", disabled: super::tuning::busy(), onclick: move |_| apply(g, Op::Accounting(true)), "Turn on accounting" }
                         }
                     }
                 },
@@ -194,8 +196,8 @@ fn accounting(g: u32, acct: Jobs, loading: bool) -> View {
                         }
                     }
                     div { class: "actions",
-                        button { class: "btn", "data-t": "acct-clear", onclick: move |_| apply(g, Op::ClearJobs), "Clear the list" }
-                        button { class: "btn", "data-t": "acct-off-btn", onclick: move |_| apply(g, Op::Accounting(false)), "Turn off accounting" }
+                        button { class: "btn", "data-t": "acct-clear", disabled: super::tuning::busy(), onclick: move |_| apply(g, Op::ClearJobs), "Clear the list" }
+                        button { class: "btn", "data-t": "acct-off-btn", disabled: super::tuning::busy(), onclick: move |_| apply(g, Op::Accounting(false)), "Turn off accounting" }
                     }
                     p { class: "note", "Loads are averages over each app's whole run. Accounting stays on until the driver unloads or the machine restarts: "
                         "turn on persistence mode (Tuning) so it isn't lost while no app runs." }

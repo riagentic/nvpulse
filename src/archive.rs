@@ -71,7 +71,8 @@ impl Rollup {
         let Some(t) = now.first().map(|s| s.t - s.t.rem_euclid(MINUTE)) else { return vec![] };
         let done = if t != self.minute { self.flush() } else { vec![] };
         self.minute = t;
-        for (gpu, s) in gpus.iter().zip(now) {
+        // A lost GPU (or one with no UUID) adds nothing: no minute of zeros.
+        for (gpu, s) in gpus.iter().zip(now).filter(|(g, s)| !s.lost && !g.is_empty()) {
             let acc = self.acc.entry(gpu.clone()).or_insert([(0.0, 0); COLS.len()]);
             for (a, v) in acc.iter_mut().zip(values(s)) {
                 if v.is_finite() {
@@ -139,6 +140,9 @@ fn db() -> Option<&'static Db> {
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS minutes (gpu TEXT NOT NULL, t INTEGER NOT NULL, gpu_util REAL, sm_activity REAL, \
      vram_gib REAL, temp_c REAL, power_w REAL, clock_mhz REAL, fan_pct REAL, mem_ctl_util REAL, PRIMARY KEY (gpu, t)) WITHOUT ROWID";
 
+/// The minute prune finds old rows by time without reading the whole table.
+const BY_TIME: &str = "CREATE INDEX IF NOT EXISTS minutes_t ON minutes (t)";
+
 fn sql(v: f64) -> Sql {
     if v.is_finite() { Sql::Real(v) } else { Sql::Null }
 }
@@ -158,7 +162,7 @@ pub async fn write(rows: Vec<Row>) {
         return;
     }
     let cutoff = rows[0].t - KEEP_DAYS * 24 * 60 * MINUTE;
-    let mut batch = vec![(SCHEMA.to_string(), vec![])];
+    let mut batch = vec![(SCHEMA.to_string(), vec![]), (BY_TIME.to_string(), vec![])];
     batch.extend(rows.into_iter().map(|r| (insert(), params(r))));
     batch.push(("DELETE FROM minutes WHERE t < ?1".into(), vec![Sql::Integer(cutoff)]));
     if let Err(e) = db.batch(batch).await {

@@ -55,11 +55,33 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+/// Write `bytes` to `path` with `mode`, whatever the caller's umask: beside
+/// it first, synced, then renamed over, so a reader (or a power cut) never
+/// sees half of it.
+fn put(path: &str, bytes: &[u8], mode: u32) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let part = format!("{path}.new");
+    _ = std::fs::remove_file(&part);
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).open(&part)?;
+    f.set_permissions(std::fs::Permissions::from_mode(mode))?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    std::fs::rename(&part, path)?;
+    sync_dir(path)
+}
+
+/// Make `path`'s folder durable on disk (a new or renamed file in it).
+fn sync_dir(path: &str) -> std::io::Result<()> {
+    std::fs::File::open(std::path::Path::new(path).parent().unwrap_or(std::path::Path::new("/")))?.sync_all()
+}
+
 /// Save GPU `uuid`'s boot settings (checked against the GPU first), and
 /// the copy of this binary and the unit that apply them; none left: remove all.
 fn boot_set(uuid: &str, ops: &[Op]) -> Result<Vec<String>, String> {
     use crate::boot::*;
     use std::fs;
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let e = |what: &'static str| move |err: std::io::Error| format!("{what}: {err}");
     if !ops.is_empty() {
         let checked = apply(uuid, ops, false)?;
@@ -77,21 +99,24 @@ fn boot_set(uuid: &str, ops: &[Op]) -> Result<Vec<String>, String> {
         _ = systemctl(&["daemon-reload"]);
         return Ok(vec!["ok: nothing is applied at boot any more".into()]);
     }
+    // Root's folders, 0755 whatever the umask (and fixed when they exist).
     for dir in [BIN, CONF, MARK].map(|p| std::path::Path::new(p).parent().unwrap_or(std::path::Path::new("/"))) {
-        fs::create_dir_all(dir).map_err(e("make the folder"))?;
+        fs::DirBuilder::new().recursive(true).mode(0o755).create(dir).map_err(e("make the folder"))?;
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).map_err(e("set the folder's mode"))?;
     }
-    // The binary: copied beside, then renamed over, so a running boot never sees half of it.
-    let me = std::env::current_exe().map_err(e("find this program"))?;
-    let part = format!("{BIN}.new");
-    fs::copy(&me, &part).map_err(e("copy the program"))?;
-    fs::set_permissions(&part, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(e("set the copy's mode"))?;
-    fs::rename(&part, BIN).map_err(e("place the program"))?;
-    fs::write(CONF, conf).map_err(e("write the settings"))?;
-    fs::write(UNIT, unit()).map_err(e("write the unit"))?;
-    _ = fs::remove_file(SKIPPED);
-    _ = fs::remove_file(MARK);
+    // The running program itself, not its path: nothing can swap the file in between.
+    let me = fs::read("/proc/self/exe").map_err(e("read this program"))?;
+    put(BIN, &me, 0o755).map_err(e("place the program"))?;
+    put(UNIT, unit().as_bytes(), 0o644).map_err(e("write the unit"))?;
     if !(systemctl(&["daemon-reload"]) && systemctl(&["enable", UNIT_NAME])) {
-        return Err("systemctl could not enable the boot unit".into());
+        return Err("systemctl could not enable the boot unit; nothing was saved".into());
+    }
+    // The settings last: they are what the app shows as "applied at every boot".
+    put(CONF, conf.as_bytes(), 0o644).map_err(e("write the settings"))?;
+    if !ops.is_empty() {
+        // Saving settings again resumes boots paused after a crash.
+        _ = fs::remove_file(SKIPPED);
+        _ = fs::remove_file(MARK);
     }
     Ok(vec![format!("ok: saved for boot: {}", ops.iter().map(Op::label).collect::<Vec<_>>().join(", "))])
 }
@@ -103,13 +128,14 @@ fn run_boot() -> Result<Vec<String>, String> {
     match decide(std::path::Path::new(MARK).exists(), std::path::Path::new(SKIPPED).exists()) {
         Boot::StillSkipped => return Ok(vec!["skipped: boot settings are paused since a crash; save them again to resume".into()]),
         Boot::Skip => {
-            _ = fs::write(SKIPPED, "");
+            put(SKIPPED, b"", 0o644).map_err(|err| format!("skipped: {err}"))?;
             _ = fs::remove_file(MARK);
             return Ok(vec!["skipped: the last boot did not finish applying; boot settings are paused".into()]);
         }
         Boot::Apply => {}
     }
-    fs::write(MARK, "").map_err(|err| format!("mark: {err}"))?;
+    // On disk before anything is applied: a hang right after must still find it.
+    put(MARK, b"", 0o644).map_err(|err| format!("mark: {err}"))?;
     let mut out = vec![];
     for (uuid, ops) in entries(&fs::read_to_string(CONF).unwrap_or_default()) {
         match apply(&uuid, &ops, true) {
@@ -120,7 +146,11 @@ fn run_boot() -> Result<Vec<String>, String> {
     out.iter().for_each(|l| println!("{l}"));
     std::thread::sleep(SETTLE);
     _ = fs::remove_file(MARK);
-    Ok(vec![])
+    _ = sync_dir(MARK);
+    match out.iter().any(|l| l.starts_with("failed")) {
+        true => Err("some settings failed (above)".into()),
+        false => Ok(vec![]),
+    }
 }
 
 /// Check `ops` against GPU `uuid`, and set them when `set`; one line each.
@@ -128,11 +158,7 @@ fn apply(uuid: &str, ops: &[Op], set: bool) -> Result<Vec<String>, String> {
     use nvml_wrapper::Nvml;
     use nvml_wrapper::enum_wrappers::device::ComputeMode;
     use nvml_wrapper::enums::device::GpuLockedClocksSetting;
-    let nvml = Nvml::builder()
-        .lib_path(std::ffi::OsStr::new("libnvidia-ml.so.1"))
-        .init()
-        .or_else(|_| Nvml::init())
-        .map_err(|e| format!("NVML: {e}"))?;
+    let nvml = Nvml::init().map_err(|e| format!("NVML: {e}"))?;
     let mut d = nvml.device_by_uuid(uuid).map_err(|e| format!("no GPU {uuid}: {e}"))?;
     let index = d.index().unwrap_or(0);
     let gpu = crate::probe::nv::info(&nvml, index, &d);
@@ -144,7 +170,10 @@ fn apply(uuid: &str, ops: &[Op], set: bool) -> Result<Vec<String>, String> {
             }
             let r = match *op {
                 Op::Persistence(on) => d.set_persistent(on),
-                Op::PowerLimit(w) => d.set_power_management_limit(w * 1000),
+                Op::PowerLimit(w) => match w.checked_mul(1000) {
+                    Some(mw) => d.set_power_management_limit(mw),
+                    None => return Err("power limit too high".into()),
+                },
                 Op::LockGpu(a, b) => {
                     d.set_gpu_locked_clocks(GpuLockedClocksSetting::Numeric { min_clock_mhz: a, max_clock_mhz: b })
                 }
@@ -156,11 +185,20 @@ fn apply(uuid: &str, ops: &[Op], set: bool) -> Result<Vec<String>, String> {
                     3 => ComputeMode::ExclusiveProcess,
                     _ => ComputeMode::Default,
                 }),
-                Op::Fan(p) => (0..gpu.fans).try_for_each(|f| match p {
-                    Some(p) => d.set_fan_speed(f, p),
-                    None => d.set_default_fan_speed(f),
-                }),
-                Op::Offsets(g, m) => d.set_gpc_clock_vf_offset(g).and_then(|()| d.set_mem_clock_vf_offset(m)),
+                // Several parts: a failure says which parts were already set.
+                Op::Fan(p) => {
+                    return (0..gpu.fans).try_for_each(|f| {
+                        match p {
+                            Some(p) => d.set_fan_speed(f, p),
+                            None => d.set_default_fan_speed(f),
+                        }
+                        .map_err(|e| if f == 0 { e.to_string() } else { format!("fans 0–{} set, fan {f}: {e}", f - 1) })
+                    });
+                }
+                Op::Offsets(g, m) => {
+                    d.set_gpc_clock_vf_offset(g).map_err(|e| e.to_string())?;
+                    return d.set_mem_clock_vf_offset(m).map_err(|e| format!("graphics offset set, memory offset: {e}"));
+                }
                 Op::Accounting(on) => d.set_accounting(on),
                 Op::ClearJobs => d.clear_accounting_pids(),
             };

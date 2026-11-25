@@ -4,7 +4,7 @@
 id = "nvpulse"          # its data's home: never change it once it ran
 name = "nvpulse"
 mode = "standalone"         # standalone | client-server | client | server | cli
-version = "0.1"         # major.minor: ax numbers builds from git (0.1.<commit count>)
+version = "1.0"         # major.minor: ax numbers builds from git (1.0.<commit count>)
 lang = "en"             # the page's language, <html lang>
 dir = "ltr"             # ltr | rtl | auto: the page's direction, never guessed from lang
 maintainer = "Maintainer <maintainer@example.org>" # "Name <email>": the Debian package's (ax build --deb)

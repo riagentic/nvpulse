@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "nvpulse"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aio-rs",
  "aio-rs-shell",
@@ -659,7 +659,7 @@ dependencies = [
 
 [[package]]
 name = "nvpulse-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "aio-rs",
  "aio-rs-shell",

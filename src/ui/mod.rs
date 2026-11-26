@@ -76,7 +76,8 @@ pub fn App() -> View {
     }
 }
 
-/// Keys: 1–7 pages, [ ] GPUs, space pauses, , settings.
+/// Keys: 1–9 pages, 0 all GPUs, [ ] GPUs, p pauses, , settings. Not Space:
+/// on a focused button it would also press the button.
 #[component]
 fn Keys() -> View {
     let go = |n: usize| move |_| _ = act!(show(shown(), PAGES[n].0.to_string()));
@@ -99,7 +100,7 @@ fn Keys() -> View {
     };
     use_global_key("]", move |_| step(1));
     use_global_key("[", move |_| step(-1));
-    use_global_key("space", |_| PAUSED.update(|p| *p = !*p));
+    use_global_key("p", |_| PAUSED.update(|p| *p = !*p));
     use_global_key(",", |_| SETTINGS.set(true));
     rsx! {}
 }
@@ -133,7 +134,7 @@ fn Side() -> View {
             }
             div { class: "side-foot",
                 button { class: if PAUSED.get() { "icon-btn on" } else { "icon-btn" }, "data-t": "pause",
-                    title: "Pause or resume sampling (Space)",
+                    title: "Pause or resume sampling (P)",
                     onclick: move |_| PAUSED.update(|p| *p = !*p),
                     if PAUSED.get() { "▶ Resume" } else { "❚❚ Pause" }
                 }

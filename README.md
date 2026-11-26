@@ -32,7 +32,7 @@ window is the shared Electron runtime.
 
 All GPUs: every GPU side by side, totals and per-GPU charts.
 
-Keys: `1`–`9` the first nine pages · `0` all GPUs · `[` `]` GPU · `Space` pause · `,` settings.
+Keys: `1`–`9` the first nine pages · `0` all GPUs · `[` `]` GPU · `P` pause · `,` settings.
 
 ## Notes
 

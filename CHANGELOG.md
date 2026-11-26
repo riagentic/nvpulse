@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.0.34 (2026-11-26)
+
+- Pause is now `P`: Space also pressed the focused button.
+- "Stop applying at boot" stops; a failed first boot save removes its files.
+- Alerts stay on until their cause has been gone for 30 s, instead of repeating.
+- Temperature charts and limits follow °F.
+- GPM counters reset after a failed read or a pause instead of freezing.
+- Fan and saved settings stay inside the GPU's reported ranges; fan control needs a reported range.
+- CUDA: a newer minor runtime than the driver shows as a warning, not an error; odd memory-map names no longer hide an app.
+- Xid errors match a GPU by PCI domain too.
+- Events says "no GPU errors" only after the kernel log was read.
+- History export waits for the new range.
+- The demo keeps its history in memory.
+- Throttle held-back time stays precise on long driver uptimes; sampling runs at a fixed rate.
+- Processes sort arrows, empty-list message, "1 minute" label and button fonts fixed.
+
 ## 1.0.16 (2026-11-25)
 
 First release.

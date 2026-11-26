@@ -110,7 +110,9 @@ pub fn csv(rows: &[Row]) -> String {
 
 /// The live window as CSV: one line per sample, every charted metric.
 pub fn csv_live(gpu: &str, h: &History) -> String {
-    let names: Vec<String> = crate::model::M::ALL.iter().map(|m| format!("{m:?}")).collect();
+    use crate::model::{HELD_WRAP, M};
+    let held = M::HeldPower as usize..=M::HeldRel as usize;
+    let names: Vec<String> = M::ALL.iter().map(|m| if held.contains(&(*m as usize)) { format!("{m:?}_s_mod_{HELD_WRAP}") } else { format!("{m:?}") }).collect();
     let mut out = format!("gpu,time,{}\n", names.join(","));
     for (i, t) in h.t.iter().enumerate() {
         let time = chrono::DateTime::from_timestamp_millis(*t).map(|t| t.to_rfc3339()).unwrap_or_default();

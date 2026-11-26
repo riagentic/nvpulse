@@ -456,7 +456,7 @@ impl M {
             M::Dram => s.gpm[4].unwrap_or(f32::NAN),
             M::HeldPower | M::HeldThermal | M::HeldSync | M::HeldBoard | M::HeldLow | M::HeldRel => {
                 let i = self as usize - M::HeldPower as usize;
-                s.held[i].map_or(f32::NAN, |ns| (ns as f64 / 1e9) as f32)
+                s.held[i].map_or(f32::NAN, |ns| (ns as f64 / 1e9 % HELD_WRAP) as f32)
             }
         }
     }
@@ -495,12 +495,17 @@ impl M {
     }
 }
 
+/// Held-back seconds are kept modulo this: an f32 of months of seconds
+/// steps by whole seconds, one of at most 18 h by under 10 ms.
+pub const HELD_WRAP: f64 = 65_536.0;
+
 /// The share of the time from the first to the last finite point that a
-/// cumulative seconds counter grew: how much of the window it covers, %.
+/// held-back seconds counter (modulo `HELD_WRAP`) grew: how much of the window it covers, %.
 pub fn share_of_window(t: &[i64], secs: &[f32]) -> Option<f64> {
     let pts: Vec<(i64, f32)> = t.iter().copied().zip(secs.iter().copied()).filter(|p| p.1.is_finite()).collect();
     let ((t0, a), (t1, b)) = (*pts.first()?, *pts.last()?);
-    (t1 > t0).then(|| ((b - a).max(0.0) as f64 * 1000.0 / (t1 - t0) as f64 * 100.0).min(100.0))
+    let grew = (b as f64 - a as f64).rem_euclid(HELD_WRAP);
+    (t1 > t0).then(|| (grew * 1000.0 / (t1 - t0) as f64 * 100.0).min(100.0))
 }
 
 /// A GPU's recent samples as columns: one `Vec<f32>` per metric, plus times.
@@ -730,6 +735,11 @@ mod tests {
         assert_eq!(share_of_window(&[0, 5_000, 10_000], &[100.0, 101.0, 102.5]), Some(25.0));
         assert_eq!(share_of_window(&[0, 10_000], &[f32::NAN, 1.0]), None, "one point is no window");
         assert_eq!(share_of_window(&[0, 1_000], &[0.0, 9.0]), Some(100.0), "never above all of it");
+        assert_eq!(share_of_window(&[0, 10_000], &[65_535.0, 4.0]), Some(50.0), "across the wrap");
+        let at = |ns: u64| Sample { held: [None, None, None, None, Some(ns), None], ..Default::default() };
+        let days_200 = 200 * 86_400 * 1_000_000_000;
+        let (a, b) = (M::HeldLow.of(&at(days_200)), M::HeldLow.of(&at(days_200 + 250_000_000)));
+        assert!(((b - a) - 0.25).abs() < 0.01, "a quarter second after 200 days still shows: {}", b - a);
     }
 
     #[test]

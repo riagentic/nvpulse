@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.36 (2026-11-26)
+
+- After a crash at boot, saving one GPU's settings resumes that GPU only; the others stay
+  paused until their own settings are saved. Tuning shows the pause only on paused GPUs.
+
 ## 1.0.34 (2026-11-26)
 
 - Pause is now `P`: Space also pressed the focused button.

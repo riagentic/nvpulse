@@ -189,9 +189,13 @@ pub fn use_sampler() {
         watch_events();
     });
     task(|| async {
+        let mut next = aio::time::Instant::now();
         loop {
             let prefs = crate::prefs::prefs();
-            aio::time::sleep(Duration::from_millis(prefs.interval_ms.max(100) as u64)).await;
+            // A period from the last tick's start, not its end: the read's own
+            // time doesn't stretch it (the charts keep `keep()` samples for the window).
+            next = (next + Duration::from_millis(prefs.interval_ms.max(100) as u64)).max(aio::time::Instant::now());
+            aio::time::sleep_until(next).await;
             if PAUSED.get_untracked() {
                 heard();
                 continue;

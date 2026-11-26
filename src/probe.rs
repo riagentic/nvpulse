@@ -333,15 +333,16 @@ pub(crate) mod nv {
                             let next = gpm.then(|| d.gpm_sample().ok().map(|s| (std::time::Instant::now(), s))).flatten();
                             // GPM needs a long window (its counters read 0 under ~1 s on
                             // some GPUs): too short, keep the older sample and let it grow,
-                            // showing the last counters meanwhile.
+                            // showing the last counters meanwhile. Too long (a pause) or
+                            // this read failed: start over, with no counters this tick.
                             let (mut x, keep) = match (prev, next) {
-                                (Some(a), Some(b)) if b.0 - a.0 >= GPM_MIN => {
+                                (Some(a), Some(b)) if (GPM_MIN..=GPM_MAX).contains(&(b.0 - a.0)) => {
                                     let mut x = sample(&d, now, fans, ecc, false);
                                     deep(nvml, &a.1, &b.1, &mut x);
                                     (x, Some(b))
                                 }
-                                (Some(a), _) => (Sample { gpm: last[i], ..sample(&d, now, fans, ecc, true) }, Some(a)),
-                                (None, b) => (sample(&d, now, fans, ecc, true), b),
+                                (Some(a), Some(b)) if b.0 - a.0 < GPM_MIN => (Sample { gpm: last[i], ..sample(&d, now, fans, ecc, true) }, Some(a)),
+                                (_, b) => (sample(&d, now, fans, ecc, true), b),
                             };
                             let (procs, seen) = procs(&d, seen[i], passwd);
                             x.procs = procs;
@@ -458,6 +459,8 @@ pub(crate) mod nv {
 
     /// GPM's counters are the difference of two samples at least this far apart.
     const GPM_MIN: std::time::Duration = std::time::Duration::from_millis(900);
+    /// … and at most this far: 3 of the longest sampling periods, past it the counters span a pause.
+    const GPM_MAX: std::time::Duration = std::time::Duration::from_millis(3 * crate::prefs::INTERVALS[crate::prefs::INTERVALS.len() - 1] as u64);
 
     /// The GPM counters between two samples, into `x`: `GPM`'s, and PCIe
     /// traffic (MiB/s), which replaces NVML's 20 ms-per-read counter.

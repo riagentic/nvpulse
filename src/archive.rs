@@ -123,17 +123,16 @@ pub fn csv_live(gpu: &str, h: &History) -> String {
 // ---------- The file ----------
 
 static DB: OnceLock<Option<Db>> = OnceLock::new();
+static DEMO_DB: OnceLock<Option<Db>> = OnceLock::new();
 
 /// The history file, opened once; none in a test world or if it can't open.
+/// The demo's simulated GPUs keep theirs in memory, never in the person's file.
 fn db() -> Option<&'static Db> {
-    DB.get_or_init(|| {
-        if aio::paths::in_sandbox() {
-            return None;
-        }
-        let path = aio::paths::app_dirs().ok()?.data.join("history.db");
-        let db = Db::open(path, Opts::default()).inspect_err(|e| eprintln!("[history] can't open: {e}")).ok()?;
-        Some(db)
-    })
+    let open = |path: std::path::PathBuf| Db::open(path, Opts::default()).inspect_err(|e| eprintln!("[history] can't open: {e}")).ok();
+    match crate::live::is_demo() {
+        true => DEMO_DB.get_or_init(|| open(":memory:".into())),
+        false => DB.get_or_init(|| (!aio::paths::in_sandbox()).then(|| aio::paths::app_dirs().ok()).flatten().and_then(|d| open(d.data.join("history.db")))),
+    }
     .as_ref()
 }
 

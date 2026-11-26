@@ -40,12 +40,17 @@ fn apply_all(g: u32, ops: Vec<Op>, name: Option<String>) {
     run(g, what, move || tune::run(&gpu.uuid, &ops));
 }
 
+/// Save profile `ops` as GPU `g`'s boot settings: a profile with none this
+/// version knows saves nothing (it would stop applying any).
+fn profile_at_boot(g: u32, ops: Vec<Op>) {
+    match ops.is_empty() {
+        true => _ = toast("This profile has no settings this version knows: nothing saved", Tone::Error),
+        false => at_boot(g, ops),
+    }
+}
+
 /// Save `ops` as GPU `g`'s boot settings (none: stop applying any).
 fn at_boot(g: u32, ops: Vec<Op>) {
-    if ops.is_empty() {
-        _ = toast("This profile has no settings this version knows: nothing saved", Tone::Error);
-        return;
-    }
     let Some(gpu) = INFOS.with(|v| v.get(g as usize).cloned()) else { return };
     let what = if ops.is_empty() { "Nothing at boot".to_string() } else { format!("At boot: {}", ops.iter().map(Op::label).collect::<Vec<_>>().join(", ")) };
     run(g, what, move || tune::boot_set(&gpu.uuid, &ops));
@@ -301,7 +306,7 @@ fn Profiles(g: u32) -> View {
                             span { class: "said", title: "{labels(&ops)}", {labels(&ops)} }
                             span { class: "actions",
                                 button { class: "link-btn", disabled: busy(), onclick: { let (n, o) = (pname.clone(), ops.clone()); move |_| apply_all(g, o.clone(), Some(n.clone())) }, "Apply" }
-                                button { class: "link-btn", disabled: busy(), onclick: { let o = ops.clone(); move |_| at_boot(g, o.clone()) }, "At boot" }
+                                button { class: "link-btn", disabled: busy(), onclick: { let o = ops.clone(); move |_| profile_at_boot(g, o.clone()) }, "At boot" }
                                 button { class: "link-btn danger", onclick: { let (n, u) = (pname.clone(), id.clone()); move |_| _ = act!(delete_profile(n.clone(), u.clone())) }, "Delete" }
                             }
                         }

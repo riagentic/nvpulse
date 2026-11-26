@@ -128,7 +128,7 @@ impl Op {
             Op::LockMem(_, b) => within(b, gpu.max_clk[2].map(|m| (0, m)), "memory clock (MHz)"),
             Op::ComputeMode(m) if ![0, 2, 3].contains(&m) => Err(format!("no compute mode {m}")),
             Op::Fan(Some(_)) if gpu.fans == 0 => Err("this GPU has no fan to set".into()),
-            Op::Fan(Some(p)) => within(p, Some(gpu.fan_range.unwrap_or((0, 100))), "fan speed (%)"),
+            Op::Fan(Some(p)) => within(p, gpu.fan_range, "fan speed (%)"),
             Op::Offsets(g, m) => {
                 within(g, gpu.offset_range[0], "graphics offset (MHz)")?;
                 within(m, gpu.offset_range[1], "memory offset (MHz)")
@@ -162,8 +162,10 @@ pub fn presets(gpu: &Info) -> Vec<(&'static str, &'static str, Vec<Op>)> {
 /// GPU settings as they are now, as ops (clock locks NVML can't read back).
 pub fn current(s: &crate::model::Sample, gpu: &Info) -> Vec<Op> {
     let mut out = vec![];
+    // Rounded into the range `check` allows: saved as it is now, it applies again.
+    let into = |v: u32, r: Option<(u32, u32)>| r.map_or(v, |(lo, hi)| v.clamp(lo, hi));
     if let Some(l) = s.power_limit {
-        out.push(Op::PowerLimit(l / 1000));
+        out.push(Op::PowerLimit(into((l + 500) / 1000, watt_range(gpu))));
     }
     if let Some(p) = s.persistence {
         out.push(Op::Persistence(p));
@@ -174,8 +176,10 @@ pub fn current(s: &crate::model::Sample, gpu: &Info) -> Vec<Op> {
     if let [Some(g), Some(m)] = s.offset {
         out.push(Op::Offsets(g, m));
     }
-    if gpu.fans > 0 {
-        out.push(Op::Fan(s.fan_manual.iter().any(|m| *m).then(|| s.fan_avg().unwrap_or(0))));
+    match (gpu.fans > 0, s.fan_manual.iter().any(|m| *m), s.fan_avg()) {
+        (false, ..) | (true, true, None) => {}
+        (true, false, _) => out.push(Op::Fan(None)),
+        (true, true, Some(p)) => out.push(Op::Fan(Some(into(p, gpu.fan_range)))),
     }
     out
 }
@@ -297,7 +301,7 @@ mod tests {
         assert_eq!(Op::Offsets(1500, 0).check(&g).unwrap_err(), "graphics offset (MHz) must be -500–1000");
         assert!(Op::Offsets(0, -2000).check(&g).is_err());
         let unknown = Info { fans: 1, ..Default::default() };
-        for op in [Op::PowerLimit(4_295_047), Op::LockGpu(0, 99_999), Op::LockMem(0, 99_999), Op::Offsets(900, 0)] {
+        for op in [Op::PowerLimit(4_295_047), Op::LockGpu(0, 99_999), Op::LockMem(0, 99_999), Op::Offsets(900, 0), Op::Fan(Some(0))] {
             assert!(op.check(&unknown).is_err(), "no range known: refused, {op:?}");
         }
         let odd = Info { power_min: Some(80_500), power_max: Some(145_900), ..g };
@@ -324,6 +328,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(current(&s, &g), [Op::PowerLimit(120), Op::Persistence(true), Op::ComputeMode(3), Op::Offsets(100, -50), Op::Fan(Some(60))]);
+        let odd = Info { power_min: Some(80_500), ..g };
+        let low = crate::model::Sample { power_limit: Some(80_500), fan_pct: vec![20], ..s };
+        let now = current(&low, &odd);
+        assert_eq!((&now[0], &now[4]), (&Op::PowerLimit(81), &Op::Fan(Some(30))), "at the minimums: rounded into the range");
+        assert!(now.iter().all(|o| o.check(&odd).is_ok()), "saved as it is, it applies again");
     }
 
     #[test]

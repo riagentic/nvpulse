@@ -83,6 +83,7 @@ body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Inter, Roboto, sans
 .main { max-width: none; margin: 0; overflow-y: auto; padding: 22px 28px 40px; scrollbar-gutter: stable; }
 .host { display: contents; }
 .price { display: flex; gap: 8px; }
+.price input { flex: none; min-width: 0; }
 .toolbar .actions { align-items: center; }
 .toolbar .aio-select { width: auto; }
 .price input:first-child { width: 120px; }

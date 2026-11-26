@@ -65,8 +65,9 @@ since a boot service may only run root-owned files:
 Crash guard: a marker in `/var/lib/nvpulse/` stays while settings are applied and for two
 minutes after. If a boot finds it, the last boot ended within those two minutes (a crash, a
 hang, or a restart that quick): every GPU's settings are paused, since any of them may be why.
-Saving a GPU's settings again resumes that GPU only; the Tuning page says which are paused. "Stop applying at boot" removes that GPU's settings; once no GPU has any,
-it removes the files above too.
+Saving a GPU's settings again resumes that GPU only; the Tuning page says which are paused.
+"Stop applying at boot" removes that GPU's settings; once no GPU has any, it removes the files
+above too.
 
 Settings other than persistence last only while the driver stays loaded: the unit starts
 `nvidia-persistenced` when it is installed; otherwise add persistence mode to the saved settings.

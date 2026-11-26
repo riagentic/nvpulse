@@ -125,7 +125,10 @@ fn boot_set(uuid: &str, ops: &[Op]) -> Result<Vec<String>, String> {
         left if left.is_empty() => _ = fs::remove_file(SKIPPED),
         left => put(SKIPPED, left.as_bytes(), 0o644).map_err(e("write the paused GPUs"))?,
     }
-    Ok(vec![format!("ok: saved for boot: {}", ops.iter().map(Op::label).collect::<Vec<_>>().join(", "))])
+    Ok(vec![match ops {
+        [] => "ok: nothing is applied at boot to this GPU any more".into(),
+        _ => format!("ok: saved for boot: {}", ops.iter().map(Op::label).collect::<Vec<_>>().join(", ")),
+    }])
 }
 
 /// At boot: apply every saved line not paused; after a crash, pause them all instead.

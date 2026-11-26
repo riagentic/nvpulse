@@ -209,11 +209,13 @@ pub fn parse_args(args: &[String]) -> Result<(String, Vec<Op>), String> {
 
 /// The program to start the helper with: the AppImage file when running
 /// from one (root can't enter its user-mounted image), else this binary.
+/// `APPIMAGE` alone isn't proof: an app started from another AppImage inherits it.
 #[cfg(not(target_arch = "wasm32"))]
 fn helper_exe() -> Result<std::path::PathBuf, String> {
-    match std::env::var_os("APPIMAGE") {
-        Some(p) => Ok(p.into()),
-        None => std::env::current_exe().map_err(|e| format!("can't find this program: {e}")),
+    let me = std::env::current_exe().map_err(|e| format!("can't find this program: {e}"))?;
+    match (std::env::var_os("APPIMAGE"), std::env::var_os("APPDIR")) {
+        (Some(img), Some(dir)) if me.starts_with(&dir) => Ok(img.into()),
+        _ => Ok(me),
     }
 }
 

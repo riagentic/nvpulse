@@ -181,6 +181,8 @@ pub fn current(s: &crate::model::Sample, gpu: &Info) -> Vec<Op> {
         (true, false, _) => out.push(Op::Fan(None)),
         (true, true, Some(p)) => out.push(Op::Fan(Some(into(p, gpu.fan_range)))),
     }
+    // A setting whose range the GPU doesn't report would be refused when applied.
+    out.retain(|op| op.check(gpu).is_ok());
     out
 }
 
@@ -330,6 +332,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(current(&s, &g), [Op::PowerLimit(120), Op::Persistence(true), Op::ComputeMode(3), Op::Offsets(100, -50), Op::Fan(Some(60))]);
+        let blind = Info { power_min: None, fan_range: None, offset_range: [None, Some((-1000, 3000))], ..g.clone() };
+        assert_eq!(current(&s, &blind), [Op::Persistence(true), Op::ComputeMode(3)], "no reported range: left out");
         let odd = Info { power_min: Some(80_500), ..g };
         let low = crate::model::Sample { power_limit: Some(80_500), fan_pct: vec![20], ..s };
         let now = current(&low, &odd);

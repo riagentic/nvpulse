@@ -50,7 +50,11 @@ pub fn Events(g: u32) -> View {
         }
         Panel { title: "Errors the driver reported",
             if rows.with(Vec::is_empty) {
-                p { class: "empty", "data-t": "no-events", "No GPU errors: the kernel log has no Xid reports, and none came in since the app started. 👍" }
+                p { class: "empty", "data-t": "no-events", {match log.get() {
+                    Some(Ok(_)) => "No GPU errors: the kernel log has no Xid reports, and none came in since the app started. 👍",
+                    None => "None came in since the app started; reading the kernel log…",
+                    Some(Err(_)) => "None came in since the app started, but the kernel log couldn't be read: earlier errors may be missing.",
+                }} }
             } else {
                 div { class: "table-wrap",
                     table { class: "procs events", "data-t": "events",

@@ -25,7 +25,7 @@ fn values(s: &Sample) -> [f64; COLS.len()] {
     [
         f(s.util_gpu),
         s.gpm[1].map_or(f64::NAN, f64::from),
-        (s.mem_used + s.mem_reserved) as f64 / (1u64 << 30) as f64,
+        if s.mem_total() == 0 { f64::NAN } else { (s.mem_used + s.mem_reserved) as f64 / (1u64 << 30) as f64 },
         f(s.temp),
         s.power.map_or(f64::NAN, |p| p as f64 / 1000.0),
         f(s.clk[0]),

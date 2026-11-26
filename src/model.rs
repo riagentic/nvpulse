@@ -439,6 +439,8 @@ impl M {
             M::MemCtl => f(s.util_mem),
             M::Enc => f(s.util_enc),
             M::Dec => f(s.util_dec),
+            // No memory read (a lost sample, a failed query): a gap, not 0 GiB.
+            M::Vram if s.mem_total() == 0 => f32::NAN,
             M::Vram => ((s.mem_used + s.mem_reserved) as f64 / (1024.0 * 1024.0 * 1024.0)) as f32,
             M::Temp => f(s.temp),
             M::Fan => f(s.fan_avg()),
@@ -721,6 +723,12 @@ mod tests {
         assert!(h.col(M::Temp).iter().all(|x| x.is_nan()), "no temperature read");
         assert_eq!(stats(h.col(M::Gpu)), Some((60.0, 75.0, 90.0)));
         assert_eq!(stats(h.col(M::Temp)), None);
+    }
+
+    #[test]
+    fn vram_without_a_memory_read_is_a_gap() {
+        assert!(M::Vram.of(&Sample::default()).is_nan(), "lost or unread: not 0 GiB");
+        assert_eq!(M::Vram.of(&sample(0, 0)), 2.0);
     }
 
     #[test]

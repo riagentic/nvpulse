@@ -78,18 +78,27 @@ pub fn ProcTable(
 ) -> View {
     let by = signal(|| By::Mem);
     let ending = signal(|| None::<Row>);
+    let find = memo(move || find.get()); // read in two places: a memo copies, a Prop moves
     let list = memo(move || NOW.with(|n| find.with(|f| rows(n, g, all.get(), f, by.get(), limit))));
     let head = move |label: &'static str, b: By| {
         rsx! {
             th { class: if by.get() == b { "sortable on" } else { "sortable" },
-                "aria-sort": if by.get() == b { "descending" } else { "none" },
+                "aria-sort": match (by.get() == b, b) {
+                    (false, _) => "none",
+                    (true, By::Pid | By::Name) => "ascending",
+                    (true, By::Mem | By::Sm) => "descending",
+                },
                 button { r#type: "button", "data-t": "sort-{label}", onclick: move |_| by.set(b), "{label}" }
             }
         }
     };
     rsx! {
         if list.with(Vec::is_empty) {
-            p { class: "empty", "data-t": "no-procs", "No process is using this GPU." }
+            p { class: "empty", "data-t": "no-procs", {match (find.with(|f| f.trim().is_empty()), all.get()) {
+                (false, _) => "No process matches.",
+                (true, true) => "No process is using any GPU.",
+                (true, false) => "No process is using this GPU.",
+            }} }
         } else {
             div { class: "table-wrap",
                 table { class: "procs", "data-t": "procs",

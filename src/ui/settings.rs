@@ -6,7 +6,11 @@ use aio::kit::{Field, Modal, Opt, Select, Switch, Tone, toast};
 use aio::ui::prelude::*;
 
 fn window_label(s: u32) -> String {
-    if s < 3600 { format!("{} minutes", s / 60) } else { format!("{} hour", s / 3600) }
+    match s / 60 {
+        1 => "1 minute".into(),
+        m if m < 60 => format!("{m} minutes"),
+        _ => format!("{} hour", s / 3600),
+    }
 }
 
 #[component]

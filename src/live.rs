@@ -65,7 +65,7 @@ fn take(got: Vec<Sample>, keep: usize) {
             names.clear(); // pids wrap; a long run forgets the oldest names
         }
     }
-    tray_text(&got);
+    tray_text(&got, prefs.fahrenheit);
     let gpus: Vec<String> = INFOS.with(|i| i.iter().map(|g| g.uuid.clone()).collect());
     let done = ROLLUP.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(Default::default).add(&gpus, &got);
     if !done.is_empty() {
@@ -106,7 +106,7 @@ fn notify(a: events::Alert) {
 }
 
 /// The tray's tooltip: each GPU's load, temperature and power.
-fn tray_text(now: &[Sample]) {
+fn tray_text(now: &[Sample], fahrenheit: bool) {
     let o = |v: Option<u32>, f: &dyn Fn(u32) -> String| v.map_or("—".into(), f);
     let text = now
         .iter()
@@ -115,7 +115,7 @@ fn tray_text(now: &[Sample]) {
             if s.lost {
                 return format!("GPU {i}: not answering");
             }
-            format!("GPU {i}: {} · {} · {}", o(s.util_gpu, &|u| format!("{u}%")), o(s.temp, &|t| format!("{t}°C")), o(s.power, &crate::model::watts))
+            format!("GPU {i}: {} · {} · {}", o(s.util_gpu, &|u| format!("{u}%")), o(s.temp, &|t| crate::model::temp(t, fahrenheit)), o(s.power, &crate::model::watts))
         })
         .collect::<Vec<_>>()
         .join("\n");

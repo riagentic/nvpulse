@@ -49,13 +49,13 @@ pub fn xid(code: u64) -> (&'static str, Sev) {
     }
 }
 
-/// Two PCI addresses name the same GPU: compared by bus and device
-/// ("00000000:01:00.0" from NVML, "0000:01:00" from the kernel).
+/// Two PCI addresses name the same GPU: compared by domain, bus and device
+/// as numbers ("00000000:01:00.0" from NVML, "0000:01:00" from the kernel).
 pub fn same_bus(a: &str, b: &str) -> bool {
-    let key = |s: &str| {
-        let s = s.split('.').next().unwrap_or(s).to_ascii_lowercase();
-        let parts: Vec<&str> = s.rsplitn(3, ':').collect();
-        (parts.len() >= 2).then(|| format!("{}:{}", parts[1], parts[0]))
+    let key = |s: &str| -> Option<[u32; 3]> {
+        let mut p = s.split('.').next()?.rsplitn(3, ':').map(|x| u32::from_str_radix(x, 16).ok());
+        let (dev, bus, domain) = (p.next()??, p.next()??, p.next().unwrap_or(Some(0))?);
+        Some([domain, bus, dev])
     };
     key(a).is_some() && key(a) == key(b)
 }
@@ -205,6 +205,8 @@ mod tests {
         assert!(!same_bus("00000000:01:00.0", "0000:02:00"));
         assert!(same_bus("00000000:0A:00.0", "0000:0a:00"));
         assert!(!same_bus("", ""));
+        assert!(!same_bus("00000001:01:00.0", "0000:01:00"), "another PCI domain");
+        assert!(same_bus("00000001:01:00.0", "0001:01:00"));
     }
 
     #[test]

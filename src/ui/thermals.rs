@@ -28,7 +28,7 @@ pub fn Thermals(g: u32) -> View {
                     Gauge { label: "GPU core",
                         value: share(at(g, |s| s.temp).flatten(), info(g, |i| i.t_shutdown.or(Some(100))).flatten()),
                         text: at(g, |s| s.temp.map(deg)).flatten().unwrap_or("—".into()),
-                        sub: info(g, |i| i.t_slowdown.map(|t| format!("{} below slowdown", deg_gap(at(g, |s| s.temp).flatten(), t)))).flatten().unwrap_or_default(),
+                        sub: info(g, |i| i.t_slowdown.map(|t| to_slowdown(at(g, |s| s.temp).flatten(), t))).flatten().unwrap_or_default(),
                         tone: temp_tone(g) }
                     Kv { rows: vec![
                         ("Now", at(g, |s| model::opt(s.temp, deg)).unwrap_or_default()),
@@ -70,9 +70,10 @@ pub fn Thermals(g: u32) -> View {
     }
 }
 
-/// How far `now` is under `limit`, in the person's unit.
-fn deg_gap(now: Option<u32>, limit: u32) -> String {
-    let Some(n) = now else { return "—".into() };
-    let gap = limit.saturating_sub(n) as f64;
-    if super::fahrenheit() { format!("{:.0}°F", gap * 9.0 / 5.0) } else { format!("{gap:.0}°C") }
+/// How far `now` is from the slowdown point `limit`, in the person's unit.
+fn to_slowdown(now: Option<u32>, limit: u32) -> String {
+    let Some(n) = now else { return "— below slowdown".into() };
+    let (gap, side) = if n > limit { (n - limit, "above") } else { (limit - n, "below") };
+    let gap = if super::fahrenheit() { format!("{:.0}°F", gap as f64 * 9.0 / 5.0) } else { format!("{gap}°C") };
+    format!("{gap} {side} slowdown")
 }

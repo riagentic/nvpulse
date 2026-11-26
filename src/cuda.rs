@@ -133,7 +133,8 @@ pub fn read(pid: u32) -> Inside {
         std::io::ErrorKind::NotFound => "the app ended".to_string(),
         _ => e.to_string(),
     };
-    match std::fs::read_to_string(at("maps")) {
+    // Bytes, not UTF-8: one odd file name in the map must not hide the rest.
+    match std::fs::read(at("maps")).map(|b| String::from_utf8_lossy(&b).into_owned()) {
         Ok(maps) => {
             let libs = libs(&maps);
             let runtime = libs.iter().find(|l| l.name == "CUDA runtime").and_then(|l| l.version.clone());

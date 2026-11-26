@@ -97,14 +97,31 @@ pub fn env(environ: &[u8]) -> Vec<(String, String)> {
     out.into_iter().collect()
 }
 
-/// "12.8.90" and "13.2": the runtime needs at most what the driver supports.
+/// How an app's CUDA runtime fits the driver's CUDA version.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit {
+    /// At most what the driver supports.
+    Yes,
+    /// A newer minor of the driver's major: it runs (CUDA's minor version
+    /// compatibility), but code compiled at run time (PTX) and the newest calls fail.
+    Minor,
+    /// A newer major: it doesn't run.
+    No,
+}
+
+/// "12.8.90" against "13.2": how the runtime fits the driver.
 /// `None` when either can't be read.
-pub fn runtime_fits(runtime: &str, driver_cuda: &str) -> Option<bool> {
+pub fn runtime_fits(runtime: &str, driver_cuda: &str) -> Option<Fit> {
     let mm = |v: &str| {
         let mut p = v.split('.').map(|x| x.parse::<u32>().ok());
         Some((p.next()??, p.next().flatten().unwrap_or(0)))
     };
-    Some(mm(runtime)? <= mm(driver_cuda)?)
+    let (r, d) = (mm(runtime)?, mm(driver_cuda)?);
+    Some(match () {
+        _ if r <= d => Fit::Yes,
+        _ if r.0 == d.0 => Fit::Minor,
+        _ => Fit::No,
+    })
 }
 
 /// Read app `pid`'s CUDA side from `/proc`.
@@ -162,9 +179,10 @@ mod tests {
 
     #[test]
     fn a_runtime_newer_than_the_driver_does_not_fit() {
-        assert_eq!(runtime_fits("12.8.90", "13.2"), Some(true));
-        assert_eq!(runtime_fits("13.2.1", "13.2"), Some(true));
-        assert_eq!(runtime_fits("13.3", "13.2"), Some(false));
+        assert_eq!(runtime_fits("12.8.90", "13.2"), Some(Fit::Yes));
+        assert_eq!(runtime_fits("13.2.1", "13.2"), Some(Fit::Yes));
+        assert_eq!(runtime_fits("13.3", "13.2"), Some(Fit::Minor), "same major: runs, without PTX");
+        assert_eq!(runtime_fits("14.0", "13.2"), Some(Fit::No));
         assert_eq!(runtime_fits("12", "x"), None);
     }
 }

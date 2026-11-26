@@ -3,7 +3,7 @@
 //! every app's run, finished ones too.
 use super::tuning::{Cmd, apply};
 use super::widgets::{Panel, Stat};
-use crate::cuda::{Inside, runtime_fits};
+use crate::cuda::{Fit, Inside, runtime_fits};
 use crate::live::{SYSTEM, at, inside, jobs, name_of};
 use crate::model::{self, Jobs, Proc};
 use crate::tune::Op;
@@ -24,8 +24,9 @@ fn cuda_procs(g: u32) -> Vec<Proc> {
 /// A tone and words for an app's runtime against the driver's CUDA.
 fn runtime_tone(runtime: &str, driver: &str) -> (&'static str, &'static str) {
     match runtime_fits(runtime, driver) {
-        Some(true) => ("chip small t-ok", "the driver supports it"),
-        Some(false) => ("chip small t-bad", "newer than the driver supports: update the driver"),
+        Some(Fit::Yes) => ("chip small t-ok", "the driver supports it"),
+        Some(Fit::Minor) => ("chip small t-warn", "newer than the driver: it runs, but code compiled at run time (PTX) and the newest features need a driver update"),
+        Some(Fit::No) => ("chip small t-bad", "newer than the driver supports: update the driver"),
         None => ("chip small", ""),
     }
 }

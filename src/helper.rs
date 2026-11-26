@@ -120,31 +120,37 @@ fn boot_set(uuid: &str, ops: &[Op]) -> Result<Vec<String>, String> {
     }
     // The settings last: they are what the app shows as "applied at every boot".
     put(CONF, conf.as_bytes(), 0o644).map_err(e("write the settings"))?;
-    if !ops.is_empty() {
-        // Saving settings again resumes boots paused after a crash.
-        _ = fs::remove_file(SKIPPED);
-        _ = fs::remove_file(MARK);
+    // Saving (or stopping) a GPU's settings resumes that GPU only: another may be why a boot crashed.
+    match resume(&paused(fs::read_to_string(SKIPPED).ok().as_deref(), &entries(&before)), uuid) {
+        left if left.is_empty() => _ = fs::remove_file(SKIPPED),
+        left => put(SKIPPED, left.as_bytes(), 0o644).map_err(e("write the paused GPUs"))?,
     }
     Ok(vec![format!("ok: saved for boot: {}", ops.iter().map(Op::label).collect::<Vec<_>>().join(", "))])
 }
 
-/// At boot: apply every saved line, unless the last boot crashed after doing so.
+/// At boot: apply every saved line not paused; after a crash, pause them all instead.
 fn run_boot() -> Result<Vec<String>, String> {
     use crate::boot::*;
     use std::fs;
-    match decide(std::path::Path::new(MARK).exists(), std::path::Path::new(SKIPPED).exists()) {
-        Boot::StillSkipped => return Ok(vec!["skipped: boot settings are paused since a crash; save them again to resume".into()]),
-        Boot::Skip => {
-            put(SKIPPED, b"", 0o644).map_err(|err| format!("skipped: {err}"))?;
+    let conf = entries(&fs::read_to_string(CONF).unwrap_or_default());
+    let paused = paused(fs::read_to_string(SKIPPED).ok().as_deref(), &conf);
+    let todo = match decide(std::path::Path::new(MARK).exists(), conf, &paused) {
+        Boot::Pause(all) => {
+            put(SKIPPED, all.iter().map(|u| format!("{u}\n")).collect::<String>().as_bytes(), 0o644)
+                .map_err(|err| format!("skipped: {err}"))?;
             _ = fs::remove_file(MARK);
             return Ok(vec!["skipped: the last boot did not finish applying; boot settings are paused".into()]);
         }
-        Boot::Apply => {}
+        Boot::Apply(todo) => todo,
+    };
+    let mut out: Vec<String> =
+        paused.iter().map(|u| format!("skipped: {u}: paused since a crash; save its settings again to resume")).collect();
+    if todo.is_empty() {
+        return Ok(out);
     }
     // On disk before anything is applied: a hang right after must still find it.
     put(MARK, b"", 0o644).map_err(|err| format!("mark: {err}"))?;
-    let mut out = vec![];
-    for (uuid, ops) in entries(&fs::read_to_string(CONF).unwrap_or_default()) {
+    for (uuid, ops) in todo {
         match apply(&uuid, &ops, true) {
             Ok(lines) => out.extend(lines),
             Err(err) => out.push(format!("failed: {uuid}: {err}")),

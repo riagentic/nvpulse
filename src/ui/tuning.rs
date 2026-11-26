@@ -275,10 +275,10 @@ fn Profiles(g: u32) -> View {
     rsx! {
         section { class: "panel",
             header { h3 { "Profiles" } }
-            if BOOT.with(|b| b.skipped) {
+            if BOOT.with(|b| b.paused.contains(&id)) {
                 div { class: "alert t-bad", "data-t": "boot-skipped",
                     b { "Boot settings are paused: " }
-                    "a boot did not stay up for two minutes after applying them, so the next boots skipped them. Save them again to resume." }
+                    "a boot did not stay up for two minutes after applying them, so the next boots skip them. Save this GPU's again to resume them." }
             }
             p { class: "muted", {match boot.get() {
                 Some(ops) => format!("Applied at every boot: {}", labels(&ops)),

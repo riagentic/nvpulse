@@ -53,7 +53,7 @@ pub fn HistoryPage(g: u32) -> View {
             div { class: "actions",
                 Select { "data-t": "range", aria_label: "History range", value: range.get(), onchange: move |v| range.set(v),
                     options: RANGES.iter().map(|r| Opt { label: format!("Last {}", r.1), ..Opt::from(r.0) }).collect::<Vec<_>>() }
-                span { class: "muted", {match rows.get() {
+                span { class: "muted", {match rows.get().filter(|_| !rows.pending()) {
                     None => "Reading…".to_string(),
                     Some(Err(e)) => format!("Can't read the history: {e}"),
                     Some(Ok(r)) => {
@@ -64,7 +64,7 @@ pub fn HistoryPage(g: u32) -> View {
                 }} }
             }
             div { class: "actions",
-                button { class: "btn", "data-t": "export-range", disabled: count() == 0,
+                button { class: "btn", "data-t": "export-range", disabled: count() == 0 || rows.pending(),
                     onclick: move |_| {
                         let text = archive::csv(&rows.get().and_then(Result::ok).unwrap_or_default());
                         save(format!("gpu{g}-history-{}.csv", range.get()), text);

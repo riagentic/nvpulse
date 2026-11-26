@@ -1,7 +1,7 @@
 //! GPU trouble: the driver's error reports (Xid) from the kernel log and
 //! from NVML as they happen, and the alerts worth a desktop notification.
 use crate::model::{Info, Sample, Sev, throttle_worst};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 /// One error the driver reported.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,33 +145,38 @@ pub struct Alert {
 /// wavering around the line alerts once.
 pub const HYSTERESIS: u32 = 3;
 
-/// The alerts raised now: those true in `now` that weren't in `active`.
-/// Returns what is active after `now`, and the new alerts.
-pub fn alerts(active: &BTreeSet<String>, now: &[Sample], infos: &[Info], alert_c: u32, fahrenheit: bool) -> (BTreeSet<String>, Vec<Alert>) {
+/// How long an alert stays on after its cause was last seen (ms): a
+/// slowdown bit that flickers, or a reading that fails once, alerts once.
+pub const HOLD_MS: i64 = 30_000;
+
+/// The alerts on: each tag with when its cause was last seen (ms).
+pub type Active = BTreeMap<String, i64>;
+
+/// The alerts raised now: those true in `now` that weren't on in `active`.
+/// Returns what is on after `now`, and the new alerts.
+pub fn alerts(active: &Active, now: &[Sample], infos: &[Info], alert_c: u32, fahrenheit: bool) -> (Active, Vec<Alert>) {
     let deg = |c: u32| crate::model::temp(c, fahrenheit);
-    let mut on = BTreeSet::new();
+    let t = now.iter().map(|s| s.t).max().unwrap_or(0);
+    let mut on: Active = active.iter().filter(|(_, seen)| t - **seen < HOLD_MS).map(|(k, v)| (k.clone(), *v)).collect();
     let mut new = vec![];
     for (i, s) in now.iter().enumerate() {
         let name = infos.get(i).map_or_else(|| format!("GPU {i}"), |g| format!("GPU {i} · {}", g.name));
         let hot = format!("hot:{i}");
-        let still = active.contains(&hot) && s.temp.is_some_and(|t| t + HYSTERESIS > alert_c);
-        if s.temp.is_some_and(|t| t >= alert_c) || still {
-            if !active.contains(&hot) {
-                let t = s.temp.unwrap_or(0);
-                new.push(Alert { tag: hot.clone(), title: format!("{name} is hot: {}", deg(t)), body: format!("At or above your alert of {}.", deg(alert_c)) });
+        let line = if on.contains_key(&hot) { alert_c.saturating_sub(HYSTERESIS - 1) } else { alert_c };
+        if let Some(c) = s.temp.filter(|c| *c >= line) {
+            if on.insert(hot.clone(), s.t).is_none() {
+                new.push(Alert { tag: hot, title: format!("{name} is hot: {}", deg(c)), body: format!("At or above your alert of {}.", deg(alert_c)) });
             }
-            on.insert(hot);
+        } else if s.temp.is_some() {
+            on.remove(&hot); // read and cooled: cleared at once
         }
         let slow = format!("slow:{i}");
-        if s.throttle.and_then(throttle_worst) == Some(Sev::Bad) {
-            if !active.contains(&slow) {
-                new.push(Alert {
-                    tag: slow.clone(),
-                    title: format!("{name} is slowing itself down"),
-                    body: "Hardware slowdown: too hot or a power brake. Check cooling and power.".into(),
-                });
-            }
-            on.insert(slow);
+        if s.throttle.and_then(throttle_worst) == Some(Sev::Bad) && on.insert(slow.clone(), s.t).is_none() {
+            new.push(Alert {
+                tag: slow,
+                title: format!("{name} is slowing itself down"),
+                body: "Hardware slowdown: too hot or a power brake. Check cooling and power.".into(),
+            });
         }
     }
     (on, new)
@@ -237,19 +242,34 @@ mod tests {
     #[test]
     fn alerts_fire_once_and_clear_below_the_hysteresis() {
         let s = |t: u32, thr: u64| Sample { temp: Some(t), throttle: Some(thr), ..Default::default() };
-        let (on, new) = alerts(&BTreeSet::new(), &[s(86, 0)], &[], 85, false);
+        let (on, new) = alerts(&Active::new(), &[s(86, 0)], &[], 85, false);
         assert_eq!(new.len(), 1);
         assert!(new[0].title.contains("86°C"));
         let (on, new) = alerts(&on, &[s(88, 0)], &[], 85, false);
         assert!(new.is_empty(), "still hot: no second alert");
         let (on, new) = alerts(&on, &[s(84, 0)], &[], 85, false);
-        assert!(new.is_empty() && on.contains("hot:0"), "within the hysteresis: still on");
+        assert!(new.is_empty() && on.contains_key("hot:0"), "within the hysteresis: still on");
         let (on, _) = alerts(&on, &[s(80, 0)], &[], 85, false);
         assert!(on.is_empty(), "cooled: cleared");
         let (_, new) = alerts(&on, &[s(86, 0)], &[], 85, true);
         assert_eq!(new.len(), 1, "hot again: a new alert");
         assert!(new[0].title.ends_with("187°F"), "in the unit the person picked");
-        let (on, new) = alerts(&BTreeSet::new(), &[s(50, 0x40)], &[], 85, false);
+        let (on, new) = alerts(&Active::new(), &[s(50, 0x40)], &[], 85, false);
         assert_eq!((on.len(), new[0].tag.as_str()), (1, "slow:0"), "hardware thermal slowdown");
+    }
+
+    #[test]
+    fn a_flicker_or_a_missed_reading_alerts_once() {
+        let s = |t: i64, c: Option<u32>, thr: u64| Sample { t, temp: c, throttle: Some(thr), ..Default::default() };
+        let (on, new) = alerts(&Active::new(), &[s(0, Some(90), 0x40)], &[], 85, false);
+        assert_eq!(new.len(), 2, "hot and slowing down");
+        let (on, new) = alerts(&on, &[s(1_000, None, 0)], &[], 85, false);
+        assert!(new.is_empty() && on.len() == 2, "no reading, bit clear: both held");
+        let (on, new) = alerts(&on, &[s(2_000, Some(90), 0x40)], &[], 85, false);
+        assert!(new.is_empty(), "back within the hold: no second alert");
+        let (on, _) = alerts(&on, &[s(2_000 + HOLD_MS, Some(90), 0)], &[], 85, false);
+        assert_eq!(on.keys().collect::<Vec<_>>(), ["hot:0"], "the bit stayed clear past the hold: slowdown cleared");
+        let (on, _) = alerts(&on, &[s(3_000 + HOLD_MS, Some(70), 0)], &[], 85, false);
+        assert!(on.is_empty(), "read and cooled: cleared at once");
     }
 }

@@ -4,7 +4,6 @@ use crate::events::{self, GpuEvent};
 use crate::model::{History, Info, Sample, System};
 use crate::probe::{self, Probe};
 use aio::ui::prelude::*;
-use std::collections::BTreeSet;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -23,7 +22,7 @@ const MAX_EVENTS: usize = 1_000;
 /// The watcher listens to at least one GPU (the views' copy of `LISTENING`).
 pub static WATCHING: Global<bool> = Global::new(|| false);
 /// The alerts on now (`events::alerts`' state).
-static ACTIVE: Global<BTreeSet<String>> = Global::new(BTreeSet::new);
+static ACTIVE: Global<events::Active> = Global::new(events::Active::new);
 
 /// Events the watcher thread heard, waiting for the next tick.
 static HEARD: Mutex<Vec<GpuEvent>> = Mutex::new(Vec::new());

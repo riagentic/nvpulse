@@ -17,7 +17,8 @@ fn text(s: &str) -> String {
 }
 
 /// The groups of facts, by name.
-pub fn groups(i: &Info, s: &Sample, sys: &System) -> Vec<(&'static str, Rows)> {
+pub fn groups(i: &Info, s: &Sample, sys: &System, fahrenheit: bool) -> Vec<(&'static str, Rows)> {
+    let deg = |t: u32| model::temp(t, fahrenheit);
     let n = |v: Option<u32>| model::opt(v, |v| v.to_string());
     let mhz = |v: Option<u32>| model::opt(v, |v| format!("{v} MHz"));
     vec![
@@ -69,9 +70,9 @@ pub fn groups(i: &Info, s: &Sample, sys: &System) -> Vec<(&'static str, Rows)> {
         ("Power & thermal limits", vec![
             ("Power limit range", format!("{} – {}", model::opt(i.power_min, model::watts), model::opt(i.power_max, model::watts))),
             ("Default power limit", model::opt(i.power_default, model::watts)),
-            ("Slowdown", model::opt(i.t_slowdown, |t| format!("{t}°C"))),
-            ("Shutdown", model::opt(i.t_shutdown, |t| format!("{t}°C"))),
-            ("Max operating", model::opt(i.t_gpu_max, |t| format!("{t}°C"))),
+            ("Slowdown", model::opt(i.t_slowdown, deg)),
+            ("Shutdown", model::opt(i.t_shutdown, deg)),
+            ("Max operating", model::opt(i.t_gpu_max, deg)),
             ("Fans", i.fans.to_string()),
         ]),
         ("Firmware & driver", vec![
@@ -105,7 +106,7 @@ pub fn report(groups: &[(&'static str, Rows)]) -> String {
 pub fn Hardware(g: u32) -> View {
     let all = memo(move || {
         let sys = SYSTEM.with(Clone::clone);
-        info(g, |i| at(g, |s| groups(i, s, &sys))).flatten().unwrap_or_default()
+        info(g, |i| at(g, |s| groups(i, s, &sys, super::fahrenheit()))).flatten().unwrap_or_default()
     });
     rsx! {
         div { class: "toolbar",
@@ -135,7 +136,7 @@ mod tests {
     #[test]
     fn the_report_names_every_group_and_marks_the_unknown() {
         let i = Info { name: "GPU".into(), cores: Some(8960), ..Default::default() };
-        let g = groups(&i, &Sample::default(), &System::default());
+        let g = groups(&i, &Sample::default(), &System::default(), false);
         let r = report(&g);
         assert!(r.starts_with("## Identity\nName                         GPU\n"));
         assert!(r.contains("CUDA cores                   8960"));

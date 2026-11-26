@@ -13,7 +13,7 @@ pub fn Overview(g: u32) -> View {
         info(g, |i| {
             [(i.t_slowdown, "slowdown"), (i.t_gpu_max, "max")]
                 .into_iter()
-                .filter_map(|(v, n)| v.map(|v| (v as f32, format!("{n} {v}°C"))))
+                .filter_map(|(v, n)| v.map(|v| (v as f32, format!("{n} {}", deg(v)))))
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default()

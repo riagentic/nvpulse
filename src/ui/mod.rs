@@ -352,6 +352,9 @@ mod tests {
         ui.click("fahrenheit");
         ui.expect_cell(&Ui, "period and unit kept", |p| p.interval_ms == 500 && p.fahrenheit);
         ui.click("close-settings");
+        ui.click("tab-thermals");
+        let chart = ui.text("chart-Temperature");
+        assert!(chart.contains("°F") && !chart.contains("°C"), "the chart, its axis and its marks in °F: {chart}");
     }
 
     #[test]

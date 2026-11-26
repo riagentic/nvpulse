@@ -136,6 +136,19 @@ fn axis(v: f32, digits: usize, unit: &str) -> String {
     fmt(v, if (v - v.round()).abs() < 0.05 { 0 } else { digits.min(1) }, unit)
 }
 
+/// °C as °F.
+fn to_f(c: f32) -> f32 {
+    c * 9.0 / 5.0 + 32.0
+}
+
+/// Metric `m`'s series, in °F when `fahrenheit` (a temperature chart's).
+fn vals(h: &History, m: M, fahrenheit: bool) -> std::borrow::Cow<'_, [f32]> {
+    match fahrenheit {
+        true => h.col(m).iter().map(|c| to_f(*c)).collect(),
+        false => h.col(m).into(),
+    }
+}
+
 /// A live chart of GPU `g`'s history: every line, its now/min/avg/max, a
 /// scale that fits (or `top`), dashed `marks` (limits) and a crosshair.
 #[component]
@@ -151,13 +164,17 @@ pub fn Chart(
     /// Draw the saved history (`live::ARCHIVE`) instead of the live one.
     #[props(default)] archive: bool,
 ) -> View {
+    // A temperature chart follows the person's unit; its values and marks come in °C.
+    let temp = lines.iter().all(|l| l.m == M::Temp);
+    let f = move || temp && super::fahrenheit();
+    let unit_now = move || if f() { "°F" } else { unit };
     let hover = signal(|| None::<f64>);
     let width = signal(|| 1.0f64);
-    let marks = memo(move || marks.get());
+    let marks = memo(move || marks.get().into_iter().map(|(v, l)| (if f() { to_f(v) } else { v }, l)).collect::<Vec<_>>());
     let ls = lines.clone();
     let scale = memo(move || {
         top.unwrap_or_else(|| {
-            let peak = ls.iter().filter_map(|l| src(archive, l.gpu.unwrap_or(g), |h| stats(h.col(l.m)).map(|s| s.2)).flatten()).fold(0.0, f32::max);
+            let peak = ls.iter().filter_map(|l| src(archive, l.gpu.unwrap_or(g), |h| stats(&vals(h, l.m, f())).map(|s| s.2)).flatten()).fold(0.0, f32::max);
             let mark = marks.with(|m| m.iter().map(|m| m.0).fold(0.0, f32::max));
             nice_max(peak.max(mark))
         })
@@ -182,16 +199,16 @@ pub fn Chart(
                         div { key: "{l.label}", class: "lg", style: "--c: var({l.color})",
                             i {}
                             span { "{l.label}" }
-                            b { {src(archive, l.gpu.unwrap_or(g), |h| last(h.col(l.m)).map(|v| fmt(v, digits, unit))).flatten().unwrap_or("—".into())} }
-                            small { {src(archive, l.gpu.unwrap_or(g), |h| stats(h.col(l.m)).map(|(lo, av, hi)| format!("{} · {} · {}", fmt(lo, digits, ""), fmt(av, digits, ""), fmt(hi, digits, "")))).flatten().unwrap_or_default()} }
+                            b { {src(archive, l.gpu.unwrap_or(g), |h| last(&vals(h, l.m, f())).map(|v| fmt(v, digits, unit_now()))).flatten().unwrap_or("—".into())} }
+                            small { {src(archive, l.gpu.unwrap_or(g), |h| stats(&vals(h, l.m, f())).map(|(lo, av, hi)| format!("{} · {} · {}", fmt(lo, digits, ""), fmt(av, digits, ""), fmt(hi, digits, "")))).flatten().unwrap_or_default()} }
                         }
                     }
                 }
             }
             div { class: "plot", style: "height: {height}px",
                 div { class: "axis-y",
-                    span { {axis(scale.get(), digits, unit)} }
-                    span { {axis(scale.get() / 2.0, digits, unit)} }
+                    span { {axis(scale.get(), digits, unit_now())} }
+                    span { {axis(scale.get() / 2.0, digits, unit_now())} }
                     span { "0" }
                 }
                 div { class: "canvas",
@@ -202,9 +219,9 @@ pub fn Chart(
                         for (i, l) in lines.clone().into_iter().enumerate() {
                             g { key: "{l.label}", style: "--c: var({l.color})",
                                 if i == 0 {
-                                    path { class: "area", d: {src(archive, l.gpu.unwrap_or(g), |h| path(h.col(l.m), scale.get(), W, H, true)).unwrap_or_default()} }
+                                    path { class: "area", d: {src(archive, l.gpu.unwrap_or(g), |h| path(&vals(h, l.m, f()), scale.get(), W, H, true)).unwrap_or_default()} }
                                 }
-                                path { class: "stroke", d: {src(archive, l.gpu.unwrap_or(g), |h| path(h.col(l.m), scale.get(), W, H, false)).unwrap_or_default()} }
+                                path { class: "stroke", d: {src(archive, l.gpu.unwrap_or(g), |h| path(&vals(h, l.m, f()), scale.get(), W, H, false)).unwrap_or_default()} }
                             }
                         }
                         for (k, (v, label)) in marks.get().into_iter().enumerate() {
@@ -225,7 +242,7 @@ pub fn Chart(
                                     div { key: "{l.label}", style: "--c: var({l.color})",
                                         i {}
                                         span { "{l.label}" }
-                                        b { {at.get().and_then(|i| src(archive, l.gpu.unwrap_or(g), |h| h.col(l.m).get(i).copied()).flatten()).filter(|v| v.is_finite()).map(|v| fmt(v, digits, unit)).unwrap_or("—".into())} }
+                                        b { {at.get().and_then(|i| src(archive, l.gpu.unwrap_or(g), |h| vals(h, l.m, f()).get(i).copied()).flatten()).filter(|v| v.is_finite()).map(|v| fmt(v, digits, unit_now())).unwrap_or("—".into())} }
                                     }
                                 }
                             }

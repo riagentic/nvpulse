@@ -331,7 +331,12 @@ b, strong, .num, td, dd { font-variant-numeric: tabular-nums; }
 kbd { font-size: 11px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--panel-2); color: var(--text); }
 
 @media (max-width: 900px) {
-  .app { grid-template-columns: 1fr; }
-  .side { display: none; }
+  /* The sidebar becomes a top bar: GPU picker, All GPUs, Pause and Settings stay in reach. */
+  .app { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .side { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 14px; border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+  .brand { padding: 0; }
+  .brand small, .sys, .gc-row { display: none; }
+  .gpus { order: 1; flex: 1 1 100%; flex-direction: row; flex-wrap: wrap; gap: 8px; }
+  .gpu-card { flex: 1 1 200px; padding: 8px 10px; }
   .charts, .cols { grid-template-columns: 1fr; }
 }

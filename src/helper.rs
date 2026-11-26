@@ -89,7 +89,8 @@ fn boot_set(uuid: &str, ops: &[Op]) -> Result<Vec<String>, String> {
             return Err(bad.clone());
         }
     }
-    let conf = set(&fs::read_to_string(CONF).unwrap_or_default(), uuid, ops);
+    let before = fs::read_to_string(CONF).unwrap_or_default();
+    let conf = set(&before, uuid, ops);
     let systemctl = |args: &[&str]| std::process::Command::new("systemctl").args(args).status().is_ok_and(|s| s.success());
     if entries(&conf).is_empty() {
         _ = systemctl(&["disable", UNIT_NAME]);
@@ -109,6 +110,12 @@ fn boot_set(uuid: &str, ops: &[Op]) -> Result<Vec<String>, String> {
     put(BIN, &me, 0o755).map_err(e("place the program"))?;
     put(UNIT, unit().as_bytes(), 0o644).map_err(e("write the unit"))?;
     if !(systemctl(&["daemon-reload"]) && systemctl(&["enable", UNIT_NAME])) {
+        if entries(&before).is_empty() {
+            // The first save: take back what was placed, so "nothing was saved" holds.
+            _ = fs::remove_file(UNIT);
+            _ = fs::remove_file(BIN);
+            _ = systemctl(&["daemon-reload"]);
+        }
         return Err("systemctl could not enable the boot unit; nothing was saved".into());
     }
     // The settings last: they are what the app shows as "applied at every boot".
